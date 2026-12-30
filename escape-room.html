@@ -1,0 +1,2739 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ESCAPE ROOM 3D : 미노스 타워</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js (3D 렌더링 엔진) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Tone.js (절차적 사운드 엔진) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --vignette-color: rgba(220, 38, 38, 0.18);
+        }
+
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #050508;
+            color: #e4e4e7;
+            overflow-x: hidden;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .font-mono-led {
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        /* 3D 캔버스 컨테이너 */
+        #three-canvas-container {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            cursor: grab;
+        }
+        #three-canvas-container:active {
+            cursor: grabbing;
+        }
+        #three-canvas-container.hovering-object {
+            cursor: pointer !important;
+        }
+        #three-canvas-container canvas {
+            display: block;
+            width: 100% !important;
+            height: 100% !important;
+        }
+
+        /* 환경 비네팅 효과 */
+        #hazard-vignette {
+            pointer-events: none;
+            position: absolute;
+            inset: 0;
+            z-index: 20;
+            background: radial-gradient(circle at center, transparent 46%, var(--vignette-color) 100%);
+            transition: background 0.8s ease;
+        }
+
+        /* 키패드 버튼 입체감 */
+        .keypad-btn {
+            background: linear-gradient(145deg, #27272a, #18181b);
+            box-shadow: 0 4px 0 #09090b, inset 0 1px 0 rgba(255, 255, 255, 0.08);
+            transition: transform 0.08s ease, box-shadow 0.08s ease;
+        }
+        .keypad-btn:active {
+            transform: translateY(3px);
+            box-shadow: 0 1px 0 #09090b;
+        }
+
+        /* 인벤토리 선택 강조 */
+        .inv-selected {
+            border-color: #f59e0b !important;
+            background: linear-gradient(180deg, rgba(245, 158, 11, 0.25), rgba(180, 83, 9, 0.16)) !important;
+            box-shadow: 0 0 14px rgba(245, 158, 11, 0.4);
+        }
+
+        /* 오답 흔들림 */
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20% { transform: translateX(-8px); }
+            40% { transform: translateX(8px); }
+            60% { transform: translateX(-5px); }
+            80% { transform: translateX(5px); }
+        }
+        .animate-shake {
+            animation: shake 0.38s ease-in-out;
+        }
+
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #121216; }
+        ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 9999px; }
+    </style>
+</head>
+<body class="h-screen min-h-screen flex flex-col overflow-hidden">
+
+    <!-- ========================================== -->
+    <!-- 상단 HUD (챕터, 위험도 게이지, 타이머, 메뉴) -->
+    <!-- ========================================== -->
+    <header class="w-full bg-zinc-950/95 border-b border-zinc-800 px-3 sm:px-5 py-2.5 z-30">
+        <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+            <!-- 좌측: 챕터 정보 -->
+            <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-red-600 to-amber-600 flex items-center justify-center font-black text-white shadow-lg text-sm">
+                    3D
+                </div>
+                <div>
+                    <div id="hud-chapter-tag" class="text-[10px] font-mono-led text-amber-400 tracking-widest uppercase font-bold">CHAPTER 1 / 3 · HARD</div>
+                    <h1 id="hud-chapter-title" class="text-sm sm:text-base font-extrabold text-zinc-100 leading-tight">오븐 대기실</h1>
+                </div>
+            </div>
+
+            <!-- 중앙: 위험도 게이지 & 타이머 -->
+            <div class="flex items-center gap-3 sm:gap-5 flex-1 justify-center min-w-[220px]">
+                <div class="flex flex-col w-32 sm:w-44">
+                    <div class="flex justify-between text-[10px] sm:text-xs font-bold mb-1">
+                        <span id="hud-hazard-label" class="text-zinc-400">실내 온도</span>
+                        <span id="hud-hazard-value" class="font-mono-led text-red-400">32.0°C</span>
+                    </div>
+                    <div class="w-full h-2 rounded-full bg-zinc-800 overflow-hidden">
+                        <div id="hud-hazard-bar" class="h-full bg-gradient-to-r from-amber-500 via-orange-500 to-red-600 transition-all duration-500" style="width: 10%;"></div>
+                    </div>
+                </div>
+
+                <div class="px-3 py-1.5 rounded-xl bg-black border border-red-900/60 shadow-inner">
+                    <div class="text-[9px] font-mono-led text-zinc-500 text-center leading-none mb-0.5">TIME LEFT</div>
+                    <div id="hud-timer" class="font-mono-led text-base sm:text-lg font-extrabold text-red-500 tracking-wider leading-none">15:00</div>
+                </div>
+            </div>
+
+            <!-- 우측: 유틸리티 버튼 -->
+            <div class="flex items-center gap-1.5 sm:gap-2">
+                <button id="btn-clues" class="px-2.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200 flex items-center gap-1.5 transition">
+                    <span>📝</span>
+                    <span class="hidden sm:inline">단서</span>
+                    <span id="clue-badge" class="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 font-mono-led text-[10px]">0</span>
+                </button>
+                <button id="btn-hint" class="px-2.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-amber-300 transition">
+                    💡 <span class="hidden sm:inline">힌트</span>
+                </button>
+                <button id="btn-chapters" class="px-2.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200 transition">
+                    📑 <span class="hidden sm:inline">챕터</span>
+                </button>
+                <button id="btn-sound" class="px-2.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-bold text-zinc-200 transition" title="효과음 켜기/끄기">
+                    🔊
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ========================================== -->
+    <!-- 메인 3D 뷰포트 영역 -->
+    <!-- ========================================== -->
+    <main class="relative flex-1 w-full bg-black overflow-hidden min-h-[380px] sm:min-h-[480px]">
+        <!-- Three.js 캔버스 컨테이너 -->
+        <div id="three-canvas-container"></div>
+
+        <!-- 환경 위험도 비네팅 -->
+        <div id="hazard-vignette"></div>
+
+        <!-- 상단 나침반 배지 -->
+        <div class="absolute top-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+            <div class="px-4 py-1.5 rounded-full bg-zinc-950/85 border border-zinc-700/80 backdrop-blur-md shadow-lg flex items-center gap-2 whitespace-nowrap">
+                <span id="compass-code" class="font-mono-led text-xs font-extrabold text-amber-400">N</span>
+                <span class="text-zinc-600">|</span>
+                <span id="compass-label" class="text-xs sm:text-sm font-bold text-zinc-100">북쪽 — 봉쇄된 강철 셔터 & 키패드</span>
+            </div>
+        </div>
+
+        <!-- 3D 오브젝트 호버 툴팁 -->
+        <div id="hover-tooltip" class="hidden absolute top-14 left-1/2 -translate-x-1/2 z-20 pointer-events-none px-3.5 py-1.5 rounded-xl bg-amber-500/95 text-zinc-950 font-extrabold text-xs sm:text-sm shadow-xl whitespace-nowrap">
+            🔍 오브젝트
+        </div>
+
+        <!-- 좌우 시점 회전 버튼 -->
+        <button id="btn-turn-left" class="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-11 h-14 sm:w-12 sm:h-16 rounded-2xl bg-zinc-950/75 hover:bg-zinc-800/90 border border-zinc-700 text-zinc-100 text-xl font-black flex items-center justify-center shadow-xl backdrop-blur transition active:scale-95" aria-label="왼쪽으로 회전">
+            ◀
+        </button>
+        <button id="btn-turn-right" class="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-11 h-14 sm:w-12 sm:h-16 rounded-2xl bg-zinc-950/75 hover:bg-zinc-800/90 border border-zinc-700 text-zinc-100 text-xl font-black flex items-center justify-center shadow-xl backdrop-blur transition active:scale-95" aria-label="오른쪽으로 회전">
+            ▶
+        </button>
+
+        <!-- 하단 자막 / 상호작용 메시지 -->
+        <div class="absolute bottom-3 left-1/2 -translate-x-1/2 w-[94%] max-w-3xl z-20 pointer-events-none">
+            <div class="bg-zinc-950/88 border border-zinc-700/80 backdrop-blur-md rounded-2xl px-4 py-3 shadow-2xl text-center">
+                <p id="game-subtitle" class="text-xs sm:text-sm text-zinc-100 font-medium leading-relaxed">
+                    화면을 드래그하거나 좌우 화살표(←/→)로 3D 방을 둘러보고, 사물을 클릭해 단서를 찾으세요.
+                </p>
+            </div>
+        </div>
+    </main>
+
+    <!-- ========================================== -->
+    <!-- 하단 인벤토리 바 -->
+    <!-- ========================================== -->
+    <footer class="w-full bg-zinc-950 border-t border-zinc-800 px-3 sm:px-5 py-2.5 z-30">
+        <div class="max-w-6xl mx-auto space-y-2">
+            <!-- 현재 손에 든 아이템 표시 -->
+            <div id="equipped-banner" class="hidden flex items-center justify-between px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/50 text-xs">
+                <span id="equipped-text" class="font-bold text-amber-300">손에 쥠: 아이템</span>
+                <button id="btn-unequip" class="px-2 py-0.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-zinc-300 font-bold">해제</button>
+            </div>
+            <!-- 인벤토리 슬롯 -->
+            <div id="inventory-bar" class="flex items-center gap-2 overflow-x-auto pb-1">
+                <div class="text-xs text-zinc-500 px-2">보유 중인 아이템이 없습니다.</div>
+            </div>
+        </div>
+    </footer>
+
+    <!-- ========================================== -->
+    <!-- 모달 1: 게임 시작 오프닝 -->
+    <!-- ========================================== -->
+    <div id="start-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-md p-4">
+        <div class="max-w-lg w-full bg-zinc-900 border border-zinc-700 rounded-3xl p-6 sm:p-8 text-center space-y-5 shadow-2xl">
+            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/15 border border-red-500/40 text-red-400 text-xs font-mono-led font-bold tracking-widest">
+                MINOS TOWER · 3D ESCAPE ROOM
+            </div>
+            <h2 class="text-2xl sm:text-3xl font-black text-white tracking-tight">이스케이프 룸 3D</h2>
+            <p class="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                거액의 상금이 걸린 비공개 테스트에 초대된 당신.<br>
+                강철 셔터가 닫히고 치명적인 함정이 작동하기 시작합니다.<br>
+                <strong class="text-amber-400">3D 공간을 자유롭게 회전</strong>하며 단서를 조합해 모든 방을 탈출하세요.
+            </p>
+            <div class="bg-zinc-950 border border-zinc-800 rounded-2xl p-3.5 text-left text-xs text-zinc-400 space-y-1.5">
+                <div>🖱️ <strong>시점 회전:</strong> 화면 드래그 / 좌우 버튼 / 키보드 <span class="text-zinc-200 font-mono-led">← →</span></div>
+                <div>🔍 <strong>탐색 &amp; 사용:</strong> 3D 사물 클릭 / 인벤토리 아이템 선택 후 사물 클릭</div>
+                <div>🧩 <strong>조합:</strong> 인벤토리에서 아이템 두 개를 차례로 클릭해 결합</div>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-2.5 pt-2">
+                <button id="btn-start-game" class="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-red-600 to-amber-600 hover:from-red-500 hover:to-amber-500 text-white font-extrabold text-sm shadow-lg transition">
+                    🔥 CHAPTER 1 입장하기
+                </button>
+                <button id="btn-start-chapters" class="px-5 py-3.5 rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold text-sm transition">
+                    📑 챕터 선택
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 모달 2: 단서 / 아이템 확대 보기 -->
+    <!-- ========================================== -->
+    <div id="inspect-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+        <div class="max-w-md w-full bg-zinc-900 border border-zinc-700 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <div class="flex items-start justify-between gap-3">
+                <div>
+                    <div id="inspect-badge" class="text-[10px] font-mono-led text-amber-400 font-bold tracking-widest uppercase">CLOSE-UP</div>
+                    <h3 id="inspect-title" class="text-lg font-extrabold text-white mt-0.5">단서 확인</h3>
+                </div>
+                <button id="btn-close-inspect" class="w-8 h-8 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold">✕</button>
+            </div>
+            <div id="inspect-body" class="text-sm text-zinc-200 leading-relaxed space-y-3 max-h-[60vh] overflow-y-auto pr-1"></div>
+            <button id="btn-ok-inspect" class="w-full py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-bold text-sm">확인</button>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 모달 3: 4자리 보안 키패드 -->
+    <!-- ========================================== -->
+    <div id="keypad-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+        <div id="keypad-box" class="max-w-xs w-full bg-zinc-900 border border-zinc-700 rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between">
+                <h3 id="keypad-title" class="text-sm font-extrabold text-zinc-100">보안 키패드</h3>
+                <button id="btn-close-keypad" class="w-7 h-7 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold">✕</button>
+            </div>
+
+            <div id="keypad-hint-plate" class="text-[11px] text-amber-300/90 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-center">
+                4자리 비밀번호를 입력하세요
+            </div>
+
+            <div class="bg-black border border-zinc-800 rounded-2xl p-3 text-center">
+                <div id="keypad-display" class="font-mono-led text-3xl font-extrabold tracking-[0.35em] text-red-400">----</div>
+                <div id="keypad-status" class="text-[11px] font-mono-led text-zinc-500 mt-1 h-4">ENTER 4-DIGIT CODE</div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2.5">
+                <button class="keypad-btn py-3 rounded-xl text-lg font-mono-led font-bold text-zinc-100" data-key="1">1</button>
+                <button class="keypad-btn py-3 rounded-xl text-lg font-mono-led font-bold text-zinc-100" data-key="2">2</button>
+                <button class="keypad-btn py-3 rounded-xl text-lg font-mono-led font-bold text-zinc-100" data-key="3">3</button>
+                <button class="keypad-btn py-3 rounded-xl text-lg font-mono-led font-bold text-zinc-100" data-key="4">4</button>
+                <button class="keypad-btn py-3 rounded-xl text-lg font-mono-led font-bold text-zinc-100" data-key="5">5</button>
+                <button class="keypad-btn py-3 rounded-xl text-lg font-mono-led font-bold text-zinc-100" data-key="6">6</button>
+                <button class="keypad-btn py-3 rounded-xl text-lg font-mono-led font-bold text-zinc-100" data-key="7">7</button>
+                <button class="keypad-btn py-3 rounded-xl text-lg font-mono-led font-bold text-zinc-100" data-key="8">8</button>
+                <button class="keypad-btn py-3 rounded-xl text-lg font-mono-led font-bold text-zinc-100" data-key="9">9</button>
+                <button class="keypad-btn py-3 rounded-xl text-xs font-mono-led font-bold text-amber-400" data-key="CLR">CLR</button>
+                <button class="keypad-btn py-3 rounded-xl text-lg font-mono-led font-bold text-zinc-100" data-key="0">0</button>
+                <button class="keypad-btn py-3 rounded-xl text-xs font-mono-led font-bold text-emerald-400" data-key="ENT">ENT</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 모달 4: 챕터 선택 -->
+    <!-- ========================================== -->
+    <div id="chapter-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+        <div class="max-w-md w-full bg-zinc-900 border border-zinc-700 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <div class="flex items-center justify-between">
+                <h3 class="text-lg font-extrabold text-white">📑 챕터 선택</h3>
+                <button id="btn-close-chapter" class="w-8 h-8 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold">✕</button>
+            </div>
+            <div id="chapter-list" class="space-y-2.5"></div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 모달 5: 챕터 클리어 / 게임 오버 -->
+    <!-- ========================================== -->
+    <div id="end-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/85 backdrop-blur-md p-4">
+        <div class="max-w-md w-full bg-zinc-900 border border-zinc-700 rounded-3xl p-7 text-center space-y-4 shadow-2xl">
+            <div id="end-icon" class="text-5xl">🚪✨</div>
+            <div id="end-badge" class="text-xs font-mono-led uppercase tracking-widest font-bold text-emerald-400">CLEARED</div>
+            <h3 id="end-title" class="text-2xl font-black text-white">탈출 성공!</h3>
+            <p id="end-desc" class="text-sm text-zinc-300 leading-relaxed"></p>
+            <div id="end-buttons" class="pt-2 space-y-2.5"></div>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 모달 6: 충격의 반전 시네마틱 엔딩 오버레이 (3D 뷰포트 연동) -->
+    <!-- ========================================== -->
+    <div id="twist-ending-overlay" class="fixed inset-0 z-[60] hidden flex-col items-center justify-between bg-transparent transition-all duration-700 overflow-hidden pointer-events-none">
+        <!-- 시네마틱 상단 레터박스 -->
+        <div class="w-full h-14 sm:h-16 bg-black/95 border-b border-zinc-900 flex items-center justify-center z-20">
+            <div id="twist-tag" class="text-[11px] sm:text-xs font-mono-led uppercase tracking-[0.3em] text-emerald-400 font-bold">FINAL HATCH OPENED</div>
+        </div>
+
+        <!-- 배경 광원/플래시 & 붉은 충격 레이어 -->
+        <div id="twist-flash" class="absolute inset-0 pointer-events-none transition-opacity duration-500 opacity-0 bg-white z-10"></div>
+        <div id="twist-blood" class="absolute inset-0 pointer-events-none transition-opacity duration-300 opacity-0 z-10" style="background: radial-gradient(circle, rgba(185,28,28,0.18) 20%, rgba(127,29,29,0.88) 100%);"></div>
+
+        <!-- 중앙 최종 타이틀 카드 (마지막 암전 시 표시) -->
+        <div id="twist-stage" class="relative z-20 max-w-xl w-full text-center px-6 space-y-5 transition-all duration-700 opacity-0 scale-95">
+            <div id="twist-visual" class="text-5xl sm:text-6xl">🔒</div>
+            <h2 id="twist-title" class="text-2xl sm:text-4xl font-black text-white tracking-tight drop-shadow-lg">철컥— [ ROOM 04 : LOCKED ]</h2>
+            <p id="twist-final-desc" class="text-sm sm:text-base text-zinc-300 leading-relaxed">
+                육중한 강철문이 다시 닫히며 모든 소리가 차단되었습니다.<br>당신은 아직 미노스 타워에서 벗어나지 못했습니다.
+            </p>
+            <div id="twist-controls" class="pt-3 flex flex-col sm:flex-row justify-center gap-3 pointer-events-auto">
+                <button id="btn-twist-restart" class="px-6 py-3 rounded-2xl bg-gradient-to-r from-red-700 to-red-600 hover:from-red-600 hover:to-red-500 text-white font-extrabold text-sm shadow-lg">
+                    🔄 다시 깨어나기 (CHAPTER 1)
+                </button>
+                <button id="btn-twist-chapters" class="px-6 py-3 rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold text-sm">
+                    📑 챕터 선택으로
+                </button>
+            </div>
+        </div>
+
+        <!-- 시네마틱 하단 레터박스 & 자막 -->
+        <div class="w-full min-h-[84px] sm:min-h-[96px] bg-black/95 border-t border-zinc-900 px-6 py-4 flex items-center justify-center z-20">
+            <p id="twist-text" class="max-w-2xl text-center text-sm sm:text-base text-zinc-100 font-medium leading-relaxed">
+                육중한 벙커 해치가 열리고 눈부신 빛이 쏟아져 들어옵니다...
+            </p>
+        </div>
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 메인 3D 게임 엔진 & 퍼즐 스크립트 -->
+    <!-- ========================================== -->
+    <script>
+        /**
+         * ============================================================
+         * 1. 사운드 엔진 (Tone.js)
+         * ============================================================
+         */
+        const SoundFX = {
+            enabled: true,
+            ready: false,
+            synth: null,
+            bass: null,
+            noise: null,
+
+            init() {
+                if (this.ready) return;
+                try {
+                    Tone.start();
+                    this.synth = new Tone.Synth({
+                        oscillator: { type: 'triangle' },
+                        envelope: { attack: 0.008, decay: 0.12, sustain: 0, release: 0.1 }
+                    }).toDestination();
+                    this.bass = new Tone.MembraneSynth({
+                        pitchDecay: 0.08,
+                        octaves: 6,
+                        envelope: { attack: 0.005, decay: 0.45, sustain: 0.01, release: 0.5 }
+                    }).toDestination();
+                    this.noise = new Tone.NoiseSynth({
+                        noise: { type: 'white' },
+                        envelope: { attack: 0.04, decay: 0.4, sustain: 0.05, release: 0.3 }
+                    }).toDestination();
+                    this.noise.volume.value = -14;
+                    this.ready = true;
+                } catch (e) {}
+            },
+            beep(freq = 640, dur = '32n') {
+                if (!this.enabled || !this.ready) return;
+                try { this.synth.triggerAttackRelease(freq, dur); } catch (e) {}
+            },
+            turn() {
+                if (!this.enabled || !this.ready) return;
+                try { this.synth.triggerAttackRelease(210, '64n'); } catch (e) {}
+            },
+            item() {
+                if (!this.enabled || !this.ready) return;
+                try {
+                    const t = Tone.now();
+                    this.synth.triggerAttackRelease('A4', '32n', t);
+                    this.synth.triggerAttackRelease('E5', '16n', t + 0.07);
+                } catch (e) {}
+            },
+            effect() {
+                if (!this.enabled || !this.ready) return;
+                try { this.noise.triggerAttackRelease('4n'); } catch (e) {}
+            },
+            error() {
+                if (!this.enabled || !this.ready) return;
+                try {
+                    const t = Tone.now();
+                    this.synth.triggerAttackRelease(165, '8n', t);
+                    this.synth.triggerAttackRelease(125, '4n', t + 0.14);
+                } catch (e) {}
+            },
+            success() {
+                if (!this.enabled || !this.ready) return;
+                try {
+                    const t = Tone.now();
+                    this.synth.triggerAttackRelease('C5', '16n', t);
+                    this.synth.triggerAttackRelease('E5', '16n', t + 0.1);
+                    this.synth.triggerAttackRelease('G5', '16n', t + 0.2);
+                    this.synth.triggerAttackRelease('C6', '4n', t + 0.32);
+                } catch (e) {}
+            },
+            footstep() {
+                if (!this.enabled || !this.ready) return;
+                try { this.bass.triggerAttackRelease('C2', '8n'); } catch (e) {}
+            },
+            impact() {
+                if (!this.enabled || !this.ready) return;
+                try {
+                    const t = Tone.now();
+                    this.bass.triggerAttackRelease('G1', '2n', t);
+                    this.noise.triggerAttackRelease('8n', t);
+                    this.synth.triggerAttackRelease(95, '2n', t + 0.05);
+                } catch (e) {}
+            },
+            doorSlam() {
+                if (!this.enabled || !this.ready) return;
+                try {
+                    const t = Tone.now();
+                    this.bass.triggerAttackRelease('D1', '2n', t);
+                    this.noise.triggerAttackRelease('16n', t);
+                } catch (e) {}
+            },
+            doorOpen() {
+                if (!this.enabled || !this.ready) return;
+                try {
+                    const t = Tone.now();
+                    this.bass.triggerAttackRelease('F1', '4n', t);
+                    this.noise.triggerAttackRelease('2n', t + 0.08);
+                    this.synth.triggerAttackRelease('G2', '2n', t + 0.12);
+                } catch (e) {}
+            }
+        };
+
+        /**
+         * ============================================================
+         * 2. 챕터 데이터 & 아이템 사전 (심화 난이도)
+         * ============================================================
+         */
+        const CHAPTERS = {
+            1: {
+                id: 1,
+                tag: 'CHAPTER 1 / 3 · HARD',
+                title: '오븐 대기실',
+                subtitle: '역산 + 180° 회전 + 안전잠금 해제',
+                icon: '🔥',
+                code: '8329', // (27 -> 자리바꿈 72 -> 각 자리 +1 = 83) + (62 -> 180도 회전 = 29)
+                duration: 15 * 60,
+                hazardLabel: '실내 온도',
+                keypadHint: '[열감지 액자 변환 2자리] + [42페이지 회전 2자리]',
+                directions: [
+                    { code: 'N', label: '북쪽 — 봉쇄된 강철 셔터 & 키패드' },
+                    { code: 'E', label: '동쪽 — 유리 테이블 & 가죽 소파' },
+                    { code: 'S', label: '남쪽 — 새까만 열감지 액자' },
+                    { code: 'W', label: '서쪽 — 냉온수기 & 온도계' }
+                ]
+            },
+            2: {
+                id: 2,
+                tag: 'CHAPTER 2 / 3 · HARD',
+                title: '얼어붙은 호수실',
+                subtitle: '로마 숫자 + 연산 + 거울 대칭 + 별자리 선별',
+                icon: '❄️',
+                code: '6495', // VI(6) + 12÷3(4) + 3시 거울대칭(9) + 청색 별(5)
+                duration: 15 * 60,
+                hazardLabel: '체감 온도',
+                keypadHint: '[난로 로마숫자] · [얼음 수식] · [거울 시계] · [청색 별]',
+                directions: [
+                    { code: 'N', label: '북쪽 — 얼어붙은 금고문 & 자물쇠' },
+                    { code: 'E', label: '동쪽 — 거대한 얼음 덩어리' },
+                    { code: 'S', label: '남쪽 — 멈춘 시계 & 잠긴 캐비닛' },
+                    { code: 'W', label: '서쪽 — 꺼진 가스 난로' }
+                ]
+            },
+            3: {
+                id: 3,
+                tag: 'CHAPTER 3 / 3 · HARD',
+                title: '최종 제어실',
+                subtitle: '4스위치 논리 추리 + UV 조합 + 연립방정식',
+                icon: '☣️',
+                code: '7258', // ▲=7, ●=2, ■=5, ◆=8
+                duration: 12 * 60,
+                hazardLabel: '산소 농도',
+                keypadHint: '전력 복구 후 모니터 순서 [ ▲ ● ■ ◆ ] 연립 해독',
+                directions: [
+                    { code: 'N', label: '북쪽 — 최종 탈출 해치 & 마스터 키패드' },
+                    { code: 'E', label: '동쪽 — 중앙 제어 데스크' },
+                    { code: 'S', label: '남쪽 — 메인 보안 모니터' },
+                    { code: 'W', label: '서쪽 — 4채널 전력 차단기 패널' }
+                ]
+            }
+        };
+
+        const ITEMS = {
+            // Chapter 1
+            invitation: {
+                name: '검은색 초대장', icon: '✉️',
+                inspectHtml: `
+                    <div class="bg-zinc-950 border border-amber-500/40 rounded-xl p-4 text-center space-y-2">
+                        <div class="text-[10px] tracking-[0.28em] text-amber-400">MINOS TOWER — FLOOR 42</div>
+                        <p class="text-sm text-zinc-200 leading-relaxed">
+                            "80°C의 열기 속에서 드러난 두 숫자는<br>
+                            <strong class="text-orange-400">서로 자리를 바꾼 뒤 각각 +1</strong>을 더하라.<br>
+                            그리고 <strong class="text-amber-300">42층의 진실</strong>은 같은 페이지에 있다."
+                        </p>
+                    </div>
+                `
+            },
+            safety_pin: {
+                name: '온수 잠금해제 키', icon: '🔑',
+                inspectHtml: `<p>소파 쿠션 틈새에서 발견한 붉은 금속 핀입니다. <strong>서쪽 냉온수기의 온수 안전잠금</strong>을 해제할 수 있습니다.</p>`
+            },
+            glass_cup: {
+                name: '투명한 유리컵', icon: '🥛',
+                inspectHtml: `<p>두꺼운 내열 유리컵입니다. <strong>온수 잠금이 풀린 냉온수기</strong>에서 90°C 뜨거운 물을 담을 수 있습니다.</p>`
+            },
+            hot_water_cup: {
+                name: '뜨거운 물(90°C)', icon: '♨️',
+                inspectHtml: `<p>김이 펄펄 나는 <strong class="text-red-400">90°C의 뜨거운 물</strong>입니다. 남쪽 벽의 새까만 액자에 부어보세요!</p>`
+            },
+            // Chapter 2
+            lighter: {
+                name: '방풍 라이터', icon: '🔥',
+                inspectHtml: `<p>강력한 청색 불꽃이 나오는 라이터입니다. <strong>서쪽 난로에 불을 붙여 실내 온도를 높인 뒤</strong>, 동쪽 얼음을 녹여보세요.</p>`
+            },
+            brass_key: {
+                name: '황동 열쇠', icon: '🗝️',
+                inspectHtml: `<p>녹아내린 얼음 속에서 꺼낸 열쇠입니다. <strong>남쪽 벽의 잠긴 캐비닛</strong>을 열 수 있습니다.</p>`
+            },
+            star_chart: {
+                name: '별자리 관측도', icon: '🌌',
+                inspectHtml: `
+                    <div class="bg-slate-950 border border-cyan-500/40 rounded-xl p-4 flex flex-col items-center space-y-2">
+                        <svg viewBox="0 0 220 120" class="w-52 h-28">
+                            <polyline points="25,85 60,40 95,70 135,30 175,60 198,32" fill="none" stroke="#334155" stroke-width="1.5" stroke-dasharray="3 3"/>
+                            <circle cx="25" cy="85" r="5.5" fill="#38bdf8"/>
+                            <circle cx="60" cy="40" r="6" fill="#38bdf8"/>
+                            <circle cx="135" cy="30" r="6" fill="#38bdf8"/>
+                            <circle cx="175" cy="60" r="5.5" fill="#38bdf8"/>
+                            <circle cx="198" cy="32" r="5.5" fill="#38bdf8"/>
+                            <circle cx="95" cy="70" r="5" fill="#f87171"/>
+                            <circle cx="72" cy="96" r="5" fill="#facc15"/>
+                            <circle cx="152" cy="92" r="5" fill="#f87171"/>
+                        </svg>
+                        <p class="text-xs text-cyan-300 font-bold text-center">"네 번째 숫자 = <span class="text-sky-400 underline">푸르게 빛나는 별</span>의 개수만 세어라"</p>
+                    </div>
+                `
+            },
+            // Chapter 3
+            manual: {
+                name: '차단기 논리 매뉴얼', icon: '📘',
+                inspectHtml: `
+                    <div class="bg-zinc-950 border border-emerald-500/40 rounded-xl p-4 space-y-2 text-xs sm:text-sm">
+                        <div class="text-[11px] font-mono-led text-emerald-400 font-bold text-center">4-CHANNEL BREAKER LOGIC</div>
+                        <ul class="space-y-1.5 text-zinc-200 list-disc pl-4">
+                            <li>4개의 스위치(1~4) 중 <strong class="text-amber-300">정확히 2개만 ON</strong>이어야 한다.</li>
+                            <li><strong>2번 스위치</strong>는 반드시 <strong class="text-red-400">OFF</strong>다.</li>
+                            <li><strong>1번과 4번</strong>은 서로 <strong class="text-amber-300">반대 상태</strong>다.</li>
+                            <li><strong>3번과 4번</strong>은 서로 <strong class="text-emerald-400">같은 상태</strong>다.</li>
+                        </ul>
+                    </div>
+                `
+            },
+            uv_empty: {
+                name: '방전된 UV 손전등', icon: '🔦',
+                inspectHtml: `<p>배터리가 빠져 작동하지 않는 UV 손전등입니다. <strong>리튬 배터리</strong>를 찾아 인벤토리에서 결합해야 합니다.</p>`
+            },
+            battery: {
+                name: '리튬 배터리', icon: '🔋',
+                inspectHtml: `<p>고출력 9V 리튬 배터리입니다. <strong>방전된 UV 손전등</strong>을 손에 들고 배터리를 클릭(또는 반대로)하면 결합됩니다!</p>`
+            },
+            uv_light: {
+                name: 'UV 자외선 손전등 (작동)', icon: '🟣',
+                inspectHtml: `<p>보라색 자외선이 강하게 빛납니다! <strong>동쪽 금속판</strong>과 <strong>북쪽 해치 옆 벽면</strong>을 비춰 숨겨진 수식을 찾으세요.</p>`
+            }
+        };
+
+        /**
+         * ============================================================
+         * 3. 게임 상태
+         * ============================================================
+         */
+        let game = {
+            chapter: 1,
+            dir: 0,
+            timeLeft: 900,
+            penalty: 0,
+            ended: false,
+            clearedChapters: [],
+            inventory: ['invitation'],
+            selectedItem: null,
+            clues: [],
+            flags: {}
+        };
+
+        let timerId = null;
+        let keypadBuffer = '';
+        let cinematicTimers = [];
+
+        function clearCinematicTimers() {
+            cinematicTimers.forEach(t => clearTimeout(t));
+            cinematicTimers = [];
+        }
+
+        /**
+         * ============================================================
+         * 4. Three.js 3D 씬 엔진 (부드러운 회전 + 고밀도 맵 + 시네마틱 모션)
+         * ============================================================
+         */
+        const Engine3D = {
+            scene: null,
+            camera: null,
+            renderer: null,
+            roomGroup: null,
+            interactables: [],
+            raycaster: new THREE.Raycaster(),
+            mouse: new THREE.Vector2(),
+            hoveredObj: null,
+
+            // 부드러운 카메라 회전 & 위치/기울기 보간
+            targetYaw: 0,
+            currentYaw: 0,
+            targetPitch: 0,
+            currentPitch: 0,
+            targetRoll: 0,
+            currentRoll: 0,
+            targetPos: new THREE.Vector3(0, 1.65, 0),
+            currentPos: new THREE.Vector3(0, 1.65, 0),
+
+            // 시네마틱 / 탈출 모션 제어
+            cinematicMode: false,
+            walkBobAmount: 0,
+            shakeIntensity: 0,
+            exitDoorObj: null,
+            exitDoorPivot: null,
+            exitDoorType: null,
+            exitDoorOpening: false,
+            exitDoorProgress: 0,
+            attackerGroup: null,
+            attackerArm: null,
+            attackerTargetZ: -2.0,
+            attackerSwing: false,
+            room04Door: null,
+            room04DoorClosing: false,
+
+            // 마우스 드래그 제어
+            isDragging: false,
+            dragMoved: false,
+            prevMouseX: 0,
+            prevMouseY: 0,
+
+            // 동적 애니메이션 참조 (열선, 파티클, 경광등)
+            animTargets: [],
+            particles: null,
+            particleMode: null,
+
+            init() {
+                const container = document.getElementById('three-canvas-container');
+                const initW = container.clientWidth || window.innerWidth || 800;
+                const initH = container.clientHeight || Math.max(420, window.innerHeight - 160);
+
+                this.scene = new THREE.Scene();
+                this.scene.background = new THREE.Color(0x07070a);
+
+                this.camera = new THREE.PerspectiveCamera(62, initW / initH, 0.1, 100);
+                this.camera.position.set(0, 1.65, 0);
+                this.camera.rotation.order = 'YXZ';
+
+                this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+                this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                this.renderer.setSize(initW, initH);
+                this.renderer.shadowMap.enabled = false;
+                container.appendChild(this.renderer.domElement);
+
+                this.roomGroup = new THREE.Group();
+                this.scene.add(this.roomGroup);
+
+                this.bindCanvasEvents(container);
+                window.addEventListener('resize', () => this.onResize());
+                if (typeof ResizeObserver !== 'undefined') {
+                    new ResizeObserver(() => this.onResize()).observe(container);
+                }
+            },
+
+            onResize() {
+                const container = document.getElementById('three-canvas-container');
+                if (!container || !this.renderer) return;
+                const w = container.clientWidth;
+                const h = container.clientHeight;
+                if (w <= 0 || h <= 0) return;
+                this.camera.aspect = w / h;
+                this.camera.updateProjectionMatrix();
+                this.renderer.setSize(w, h);
+            },
+
+            // 동적 Canvas 텍스처 생성 유틸리티
+            makeCanvasTexture(width, height, drawFn) {
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                drawFn(ctx, width, height);
+                const tex = new THREE.CanvasTexture(canvas);
+                tex.needsUpdate = true;
+                return tex;
+            },
+
+            // 3D 상호작용 오브젝트 등록
+            registerInteractable(group, id, label) {
+                group.traverse(child => {
+                    if (child.isMesh) {
+                        child.userData.interactId = id;
+                        child.userData.interactLabel = label;
+                        this.interactables.push(child);
+                    }
+                });
+                this.roomGroup.add(group);
+            },
+
+            // 90도 단위 부드러운 회전
+            rotateStep(step) {
+                if (this.cinematicMode) return;
+                // 오른쪽(+1)은 yaw 감소(-PI/2), 왼쪽(-1)은 yaw 증가(+PI/2)
+                this.targetYaw -= step * (Math.PI / 2);
+                this.targetPitch = 0;
+                this.updateCompassFromYaw();
+            },
+
+            // 현재 카메라 각도로부터 나침반 UI 갱신
+            updateCompassFromYaw() {
+                const norm = ((-this.targetYaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+                const idx = Math.round(norm / (Math.PI / 2)) % 4;
+                game.dir = idx;
+                const dirInfo = CHAPTERS[game.chapter].directions[idx];
+                if (dirInfo) {
+                    document.getElementById('compass-code').textContent = dirInfo.code;
+                    document.getElementById('compass-label').textContent = dirInfo.label;
+                }
+            },
+
+            clearRoom() {
+                while (this.roomGroup.children.length > 0) {
+                    const obj = this.roomGroup.children[0];
+                    this.roomGroup.remove(obj);
+                }
+                this.interactables = [];
+                this.animTargets = [];
+                this.hoveredObj = null;
+                this.exitDoorObj = null;
+                this.exitDoorPivot = null;
+                this.exitDoorType = null;
+                this.exitDoorOpening = false;
+                this.exitDoorProgress = 0;
+                this.attackerGroup = null;
+                this.attackerArm = null;
+                this.attackerSwing = false;
+                this.room04Door = null;
+                this.room04DoorClosing = false;
+                this.particles = null;
+                this.particleMode = null;
+                document.getElementById('hover-tooltip').classList.add('hidden');
+            },
+
+            // 공통 방 껍데기(고밀도 텍스처 벽 4면 + 실제 북쪽 출입구 개구부 + 바깥 복도 + 모서리 기둥)
+            buildRoomShell(config) {
+                const { wallTex, floorTex, ceilColor, trimColor, pillarColor, corridorColor, corridorLightColor, exitGlowColor } = config;
+                const W = 8, H = 4.2, D = 8;
+                const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.78, metalness: 0.15 });
+                const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.65, metalness: 0.2 });
+                const ceilMat = new THREE.MeshStandardMaterial({ color: ceilColor, roughness: 0.9 });
+
+                // 바닥 & 천장
+                const floor = new THREE.Mesh(new THREE.PlaneGeometry(W, D), floorMat);
+                floor.rotation.x = -Math.PI / 2;
+                this.roomGroup.add(floor);
+
+                const ceil = new THREE.Mesh(new THREE.PlaneGeometry(W, D), ceilMat);
+                ceil.rotation.x = Math.PI / 2;
+                ceil.position.y = H;
+                this.roomGroup.add(ceil);
+
+                // 북쪽 벽 (-Z): 중앙 출입구 개구부
+                const nLeft = new THREE.Mesh(new THREE.PlaneGeometry(2.9, H), wallMat);
+                nLeft.position.set(-2.55, H / 2, -D / 2);
+                this.roomGroup.add(nLeft);
+
+                const nRight = new THREE.Mesh(new THREE.PlaneGeometry(2.9, H), wallMat);
+                nRight.position.set(2.55, H / 2, -D / 2);
+                this.roomGroup.add(nRight);
+
+                const nTop = new THREE.Mesh(new THREE.PlaneGeometry(2.2, H - 3.0), wallMat);
+                nTop.position.set(0, 3.0 + (H - 3.0) / 2, -D / 2);
+                this.roomGroup.add(nTop);
+
+                // 출입구 강철 프레임
+                const frameMat = new THREE.MeshStandardMaterial({ color: pillarColor, roughness: 0.4, metalness: 0.65 });
+                const fLeft = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.1, 0.28), frameMat);
+                fLeft.position.set(-1.14, 1.55, -D / 2);
+                const fRight = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.1, 0.28), frameMat);
+                fRight.position.set(1.14, 1.55, -D / 2);
+                const fTop = new THREE.Mesh(new THREE.BoxGeometry(2.46, 0.2, 0.28), frameMat);
+                fTop.position.set(0, 3.08, -D / 2);
+                this.roomGroup.add(fLeft, fRight, fTop);
+
+                // 남(+Z), 동(+X), 서(-X) 벽
+                const wallGeo = new THREE.PlaneGeometry(W, H);
+                const south = new THREE.Mesh(wallGeo, wallMat);
+                south.position.set(0, H / 2, D / 2);
+                south.rotation.y = Math.PI;
+                this.roomGroup.add(south);
+
+                const east = new THREE.Mesh(wallGeo, wallMat);
+                east.position.set(W / 2, H / 2, 0);
+                east.rotation.y = -Math.PI / 2;
+                this.roomGroup.add(east);
+
+                const west = new THREE.Mesh(wallGeo, wallMat);
+                west.position.set(-W / 2, H / 2, 0);
+                west.rotation.y = Math.PI / 2;
+                this.roomGroup.add(west);
+
+                // 4개 모서리 구조 기둥 & 하단 몰딩
+                const pillarMat = new THREE.MeshStandardMaterial({ color: pillarColor, roughness: 0.55, metalness: 0.45 });
+                [[-3.88, -3.88], [3.88, -3.88], [-3.88, 3.88], [3.88, 3.88]].forEach(([px, pz]) => {
+                    const p = new THREE.Mesh(new THREE.BoxGeometry(0.28, H, 0.28), pillarMat);
+                    p.position.set(px, H / 2, pz);
+                    this.roomGroup.add(p);
+                });
+
+                const trimMat = new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.5, metalness: 0.4 });
+                [
+                    [0, 0.08, D / 2 - 0.04, 0, W],
+                    [W / 2 - 0.04, 0.08, 0, Math.PI / 2, D],
+                    [-W / 2 + 0.04, 0.08, 0, Math.PI / 2, D],
+                    [-2.55, 0.08, -D / 2 + 0.04, 0, 2.9],
+                    [2.55, 0.08, -D / 2 + 0.04, 0, 2.9]
+                ].forEach(([x, y, z, ry, len]) => {
+                    const t = new THREE.Mesh(new THREE.BoxGeometry(len, 0.16, 0.08), trimMat);
+                    t.position.set(x, y, z);
+                    t.rotation.y = ry;
+                    this.roomGroup.add(t);
+                });
+
+                // 북쪽 문 너머의 3D 탈출 복도 (z: -4 ~ -12.5)
+                const cW = 3.2, cH = 3.4, cL = 8.5;
+                const corrWallMat = new THREE.MeshStandardMaterial({ color: corridorColor, roughness: 0.7, metalness: 0.3 });
+                const corrFloor = new THREE.Mesh(new THREE.PlaneGeometry(cW, cL), floorMat);
+                corrFloor.rotation.x = -Math.PI / 2;
+                corrFloor.position.set(0, 0, -4 - cL / 2);
+                this.roomGroup.add(corrFloor);
+
+                const corrCeil = new THREE.Mesh(new THREE.PlaneGeometry(cW, cL), corrWallMat);
+                corrCeil.rotation.x = Math.PI / 2;
+                corrCeil.position.set(0, cH, -4 - cL / 2);
+                this.roomGroup.add(corrCeil);
+
+                const corrLeft = new THREE.Mesh(new THREE.PlaneGeometry(cL, cH), corrWallMat);
+                corrLeft.rotation.y = Math.PI / 2;
+                corrLeft.position.set(-cW / 2, cH / 2, -4 - cL / 2);
+                this.roomGroup.add(corrLeft);
+
+                const corrRight = new THREE.Mesh(new THREE.PlaneGeometry(cL, cH), corrWallMat);
+                corrRight.rotation.y = -Math.PI / 2;
+                corrRight.position.set(cW / 2, cH / 2, -4 - cL / 2);
+                this.roomGroup.add(corrRight);
+
+                const corrEnd = new THREE.Mesh(new THREE.PlaneGeometry(cW, cH), new THREE.MeshBasicMaterial({ color: exitGlowColor }));
+                corrEnd.position.set(0, cH / 2, -4 - cL);
+                this.roomGroup.add(corrEnd);
+
+                for (let z = -5.5; z >= -11; z -= 2.5) {
+                    const strip = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.08, 0.25), new THREE.MeshBasicMaterial({ color: corridorLightColor }));
+                    strip.position.set(0, cH - 0.05, z);
+                    this.roomGroup.add(strip);
+                }
+                const corrLight = new THREE.PointLight(corridorLightColor, 1.35, 11);
+                corrLight.position.set(0, 2.7, -7.8);
+                this.roomGroup.add(corrLight);
+            },
+
+            // 환경 파티클 생성 (불티 / 눈송이 / 먼지)
+            addAmbientParticles(color, count, mode) {
+                const geo = new THREE.BufferGeometry();
+                const positions = new Float32Array(count * 3);
+                for (let i = 0; i < count; i++) {
+                    positions[i * 3] = (Math.random() - 0.5) * 7.4;
+                    positions[i * 3 + 1] = Math.random() * 3.9;
+                    positions[i * 3 + 2] = (Math.random() - 0.5) * 7.4;
+                }
+                geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                const mat = new THREE.PointsMaterial({ color, size: mode === 'snow' ? 0.075 : 0.055, transparent: true, opacity: 0.78 });
+                this.particles = new THREE.Points(geo, mat);
+                this.particleMode = mode;
+                this.roomGroup.add(this.particles);
+            },
+
+            rebuildCurrentChapter() {
+                this.clearRoom();
+                if (game.chapter === 1) this.buildChapter1();
+                else if (game.chapter === 2) this.buildChapter2();
+                else this.buildChapter3();
+                this.updateCompassFromYaw();
+            },
+
+            /* ==========================================================
+             * CHAPTER 1: 3D 오븐 대기실
+             * ========================================================== */
+            buildChapter1() {
+                const f = game.flags;
+                const wallTex = this.makeCanvasTexture(512, 512, (ctx, w, h) => {
+                    ctx.fillStyle = '#2d1818'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#472421'; ctx.lineWidth = 6;
+                    for (let x = 24; x < w; x += 128) {
+                        ctx.strokeRect(x, 40, 88, 220);
+                        ctx.strokeRect(x, 290, 88, 180);
+                    }
+                    ctx.fillStyle = '#3a1d1c'; ctx.fillRect(0, 265, w, 16);
+                });
+                const floorTex = this.makeCanvasTexture(512, 512, (ctx, w, h) => {
+                    ctx.fillStyle = '#1c1111'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#2b1918'; ctx.lineWidth = 4;
+                    for (let i = 0; i < w; i += 64) {
+                        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, h); ctx.stroke();
+                        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(w, i); ctx.stroke();
+                    }
+                });
+
+                this.buildRoomShell({
+                    wallTex, floorTex,
+                    ceilColor: 0x140a0a, trimColor: 0x5c2c24, pillarColor: 0x3b1b18,
+                    corridorColor: 0x1f1414, corridorLightColor: 0xf59e0b, exitGlowColor: 0xfbbf24
+                });
+
+                this.roomGroup.add(new THREE.AmbientLight(0xffcbb8, 0.58));
+                const mainLight = new THREE.PointLight(0xff6b35, 1.4, 15);
+                mainLight.position.set(0, 3.6, 0);
+                this.roomGroup.add(mainLight);
+
+                // 천장 산업용 오븐 그릴 & 열선 코일
+                const grillMat = new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.7, roughness: 0.4 });
+                const grillFrame = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.12, 4.4), grillMat);
+                grillFrame.position.set(0, 4.16, 0);
+                this.roomGroup.add(grillFrame);
+
+                const coilMat = new THREE.MeshBasicMaterial({ color: 0xff4500 });
+                for (let i = -1.5; i <= 1.5; i += 1) {
+                    const coil = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 5.2, 12), coilMat);
+                    coil.rotation.z = Math.PI / 2;
+                    coil.position.set(0, 4.05, i * 0.95);
+                    this.roomGroup.add(coil);
+                    this.animTargets.push({ type: 'pulse', mesh: coil, base: 1 });
+                }
+
+                // 카펫 러그
+                const rugTex = this.makeCanvasTexture(256, 384, (ctx, w, h) => {
+                    ctx.fillStyle = '#450a0a'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#b45309'; ctx.lineWidth = 10; ctx.strokeRect(14, 14, w - 28, h - 28);
+                    ctx.strokeStyle = '#78350f'; ctx.lineWidth = 4; ctx.strokeRect(30, 30, w - 60, h - 60);
+                });
+                const rug = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 3.6), new THREE.MeshStandardMaterial({ map: rugTex, roughness: 0.95 }));
+                rug.rotation.x = -Math.PI / 2;
+                rug.position.set(2.35, 0.015, 0);
+                this.roomGroup.add(rug);
+
+                this.addAmbientParticles(0xff7849, 65, 'embers');
+
+                // [북쪽 벽 -Z] 봉쇄된 강철 셔터
+                const doorGrp = new THREE.Group();
+                const doorTex = this.makeCanvasTexture(256, 400, (ctx, w, h) => {
+                    ctx.fillStyle = '#27272a'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#52525b'; ctx.lineWidth = 8; ctx.strokeRect(4, 4, w - 8, h - 8);
+                    for (let y = 40; y < h; y += 36) {
+                        ctx.fillStyle = '#18181b'; ctx.fillRect(8, y, w - 16, 7);
+                    }
+                    ctx.fillStyle = '#450a0a'; ctx.fillRect(58, 175, 140, 46);
+                    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 3; ctx.strokeRect(58, 175, 140, 46);
+                    ctx.fillStyle = '#fca5a5'; ctx.font = 'bold 24px monospace'; ctx.textAlign = 'center';
+                    ctx.fillText('LOCKED', w / 2, 206);
+                });
+                const doorMesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(2.16, 3.0, 0.14),
+                    new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.4, metalness: 0.65 })
+                );
+                doorMesh.position.set(0, 1.5, -3.96);
+                doorGrp.add(doorMesh);
+                this.registerInteractable(doorGrp, 'c1_door', '봉쇄된 강철 셔터');
+                this.exitDoorObj = doorGrp;
+                this.exitDoorType = 'shutter';
+
+                // 키패드
+                const kpGrp = new THREE.Group();
+                const kpTex = this.makeCanvasTexture(128, 180, (ctx, w, h) => {
+                    ctx.fillStyle = '#18181b'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, w - 6, h - 6);
+                    ctx.fillStyle = '#000'; ctx.fillRect(18, 18, w - 36, 34);
+                    ctx.fillStyle = '#ef4444'; ctx.font = 'bold 22px monospace'; ctx.textAlign = 'center';
+                    ctx.fillText('----', w / 2, 42);
+                    ctx.fillStyle = '#71717a';
+                    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+                        ctx.fillRect(22 + c * 32, 70 + r * 30, 20, 18);
+                    }
+                });
+                const kpMesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.55, 0.78, 0.1),
+                    new THREE.MeshStandardMaterial({ map: kpTex, roughness: 0.3 })
+                );
+                kpMesh.position.set(1.62, 1.65, -3.94);
+                kpGrp.add(kpMesh);
+                this.registerInteractable(kpGrp, 'c1_keypad', '4자리 보안 키패드');
+
+                // 42F 표지판
+                const signGrp = new THREE.Group();
+                const signTex = this.makeCanvasTexture(200, 128, (ctx, w, h) => {
+                    ctx.fillStyle = '#1c1917'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#f59e0b'; ctx.lineWidth = 6; ctx.strokeRect(4, 4, w - 8, h - 8);
+                    ctx.fillStyle = '#a8a29e'; ctx.font = 'bold 22px monospace'; ctx.textAlign = 'center';
+                    ctx.fillText('MINOS', w / 2, 46);
+                    ctx.fillStyle = '#fbbf24'; ctx.font = 'bold 52px monospace';
+                    ctx.fillText('42F', w / 2, 102);
+                });
+                const signMesh = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.62, 0.06), new THREE.MeshStandardMaterial({ map: signTex }));
+                signMesh.position.set(-1.95, 2.25, -3.96);
+                signGrp.add(signMesh);
+                this.registerInteractable(signGrp, 'c1_floor_sign', '미노스 타워 42F 표지판');
+
+                // [동쪽 벽 +X] 가죽 소파 + 유리 커피 테이블 + 코스터 + 유리컵 + 잡지
+                const sofaGrp = new THREE.Group();
+                const sofaMat = new THREE.MeshStandardMaterial({ color: 0x52211d, roughness: 0.7 });
+                const sofaBase = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.45, 3.2), sofaMat);
+                sofaBase.position.set(3.32, 0.23, 0);
+                const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.95, 3.2), sofaMat);
+                sofaBack.position.set(3.7, 0.85, 0);
+                const armL = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.72, 0.26), sofaMat);
+                armL.position.set(3.32, 0.42, -1.52);
+                const armR = new THREE.Mesh(new THREE.BoxGeometry(1.08, 0.72, 0.26), sofaMat);
+                armR.position.set(3.32, 0.42, 1.52);
+                const cushionMat = new THREE.MeshStandardMaterial({ color: 0x632823, roughness: 0.8 });
+                [-0.92, 0, 0.92].forEach(cz => {
+                    const c = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.16, 0.86), cushionMat);
+                    c.position.set(3.25, 0.52, cz);
+                    sofaGrp.add(c);
+                });
+                sofaGrp.add(sofaBase, sofaBack, armL, armR);
+                if (!f.foundPin) {
+                    const pinHint = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.24), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+                    pinHint.position.set(3.38, 0.62, 0.45);
+                    sofaGrp.add(pinHint);
+                }
+                this.registerInteractable(sofaGrp, 'c1_sofa', '가죽 소파 (쿠션 틈새 조사)');
+
+                // 유리 커피 테이블
+                const tableTop = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.0, 0.06, 2.2),
+                    new THREE.MeshStandardMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.35, roughness: 0.1, metalness: 0.3 })
+                );
+                tableTop.position.set(1.9, 0.68, 0);
+                this.roomGroup.add(tableTop);
+                const legMat = new THREE.MeshStandardMaterial({ color: 0x27272a, metalness: 0.75 });
+                [[-0.4, -0.95], [-0.4, 0.95], [0.4, -0.95], [0.4, 0.95]].forEach(([dx, dz]) => {
+                    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.68, 0.08), legMat);
+                    leg.position.set(1.9 + dx, 0.34, dz);
+                    this.roomGroup.add(leg);
+                });
+
+                // 검은 코스터
+                const coasterGrp = new THREE.Group();
+                const coaster = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.18, 0.18, 0.03, 24),
+                    new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.5 })
+                );
+                coaster.position.set(1.9, 0.73, -0.58);
+                coasterGrp.add(coaster);
+                this.registerInteractable(coasterGrp, 'c1_coaster', '검은색 코스터 (뒤집어 보기)');
+
+                // 유리컵
+                if (!f.tookCup) {
+                    const cupGrp = new THREE.Group();
+                    const cup = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.11, 0.08, 0.28, 20),
+                        new THREE.MeshStandardMaterial({ color: 0xe0f2fe, transparent: true, opacity: 0.75, roughness: 0.1 })
+                    );
+                    cup.position.set(1.9, 0.88, -0.58);
+                    cupGrp.add(cup);
+                    this.registerInteractable(cupGrp, 'c1_cup', '투명한 유리컵');
+                }
+
+                // 잡지 《월간 미노스》
+                const magGrp = new THREE.Group();
+                const magTex = this.makeCanvasTexture(200, 260, (ctx, w, h) => {
+                    ctx.fillStyle = '#fef3c7'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#b45309'; ctx.lineWidth = 10; ctx.strokeRect(5, 5, w - 10, h - 10);
+                    ctx.fillStyle = '#78350f'; ctx.font = 'bold 28px sans-serif'; ctx.textAlign = 'center';
+                    ctx.fillText('월간 미노스', w / 2, 75);
+                    ctx.fillStyle = '#dc2626'; ctx.font = 'bold 22px monospace';
+                    ctx.fillText('SPECIAL ISSUE', w / 2, 145);
+                });
+                const mag = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.45, 0.04, 0.62),
+                    new THREE.MeshStandardMaterial({ map: magTex })
+                );
+                mag.position.set(1.88, 0.73, 0.48);
+                magGrp.add(mag);
+                this.registerInteractable(magGrp, 'c1_magazine', '잡지 《월간 미노스》');
+
+                // [남쪽 벽 +Z] 대형 열감지 액자
+                const sconceMat = new THREE.MeshBasicMaterial({ color: 0xfdba74 });
+                [-2.2, 2.2].forEach(sx => {
+                    const s = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.45, 0.14), sconceMat);
+                    s.position.set(sx, 2.2, 3.92);
+                    this.roomGroup.add(s);
+                });
+
+                const frameGrp = new THREE.Group();
+                const frameTex = this.makeCanvasTexture(512, 300, (ctx, w, h) => {
+                    ctx.fillStyle = f.revealedFrame ? '#2b0909' : '#08080a';
+                    ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#b45309'; ctx.lineWidth = 22; ctx.strokeRect(0, 0, w, h);
+                    if (f.revealedFrame) {
+                        ctx.fillStyle = '#f87171'; ctx.font = 'bold 130px monospace'; ctx.textAlign = 'center';
+                        ctx.fillText('2 7', w / 2, 185);
+                        ctx.fillStyle = '#fbbf24'; ctx.font = 'bold 22px sans-serif';
+                        ctx.fillText('※ 초대장의 규칙대로 변환하라', w / 2, 248);
+                    } else {
+                        ctx.fillStyle = '#3f3f46'; ctx.font = 'bold 26px sans-serif'; ctx.textAlign = 'center';
+                        ctx.fillText('[ 80°C 이상의 열기에 반응하는 캔버스 ]', w / 2, 160);
+                    }
+                });
+                const frameMesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(3.2, 1.9, 0.14),
+                    new THREE.MeshStandardMaterial({ map: frameTex, roughness: 0.4 })
+                );
+                frameMesh.position.set(0, 2.0, 3.92);
+                frameGrp.add(frameMesh);
+                this.registerInteractable(frameGrp, 'c1_frame', f.revealedFrame ? '열감지 액자 (숫자 27)' : '새까만 대형 액자');
+
+                // [서쪽 벽 -X] 냉온수기
+                const dispGrp = new THREE.Group();
+                const dispBody = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.75, 1.55, 0.75),
+                    new THREE.MeshStandardMaterial({ color: 0xe4e4e7, roughness: 0.35 })
+                );
+                dispBody.position.set(-3.45, 0.78, 0);
+                const bottle = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.28, 0.28, 0.7, 20),
+                    new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 })
+                );
+                bottle.position.set(-3.45, 1.9, 0);
+                const hotBtn = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.1, 0.16, 0.16),
+                    new THREE.MeshBasicMaterial({ color: f.hotWaterUnlocked ? 0xef4444 : 0x71717a })
+                );
+                hotBtn.position.set(-3.06, 1.15, 0.15);
+                dispGrp.add(dispBody, bottle, hotBtn);
+                this.registerInteractable(dispGrp, 'c1_dispenser', f.hotWaterUnlocked ? '냉온수기 (90°C 온수 가능)' : '냉온수기 (온수 안전잠금됨)');
+
+                const vent = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.65, 1.3), grillMat);
+                vent.position.set(-3.9, 3.1, -1.6);
+                this.roomGroup.add(vent);
+            },
+
+            /* ==========================================================
+             * CHAPTER 2: 3D 얼어붙은 호수실
+             * ========================================================== */
+            buildChapter2() {
+                const f = game.flags;
+                const wallTex = this.makeCanvasTexture(512, 512, (ctx, w, h) => {
+                    ctx.fillStyle = '#0f2538'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#1e3a5f'; ctx.lineWidth = 6;
+                    for (let y = 0; y < h; y += 128) ctx.strokeRect(0, y, w, 128);
+                    ctx.strokeStyle = 'rgba(186,230,253,0.18)'; ctx.lineWidth = 2;
+                    for (let i = 0; i < 18; i++) {
+                        ctx.beginPath();
+                        const sx = Math.random() * w, sy = Math.random() * h;
+                        ctx.moveTo(sx, sy);
+                        ctx.lineTo(sx + (Math.random() - 0.5) * 90, sy + (Math.random() - 0.5) * 90);
+                        ctx.stroke();
+                    }
+                });
+                const floorTex = this.makeCanvasTexture(512, 512, (ctx, w, h) => {
+                    ctx.fillStyle = '#11304a'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = 'rgba(224,242,254,0.32)'; ctx.lineWidth = 3;
+                    for (let i = 0; i < 14; i++) {
+                        ctx.beginPath();
+                        ctx.moveTo(Math.random() * w, Math.random() * h);
+                        ctx.lineTo(Math.random() * w, Math.random() * h);
+                        ctx.stroke();
+                    }
+                });
+
+                this.buildRoomShell({
+                    wallTex, floorTex,
+                    ceilColor: 0x091624, trimColor: 0x38bdf8, pillarColor: 0x1e3a5f,
+                    corridorColor: 0x0c1e30, corridorLightColor: 0x38bdf8, exitGlowColor: 0x7dd3fc
+                });
+
+                this.roomGroup.add(new THREE.AmbientLight(0xbbe6ff, 0.62));
+                const iceLight = new THREE.PointLight(0x38bdf8, 1.3, 15);
+                iceLight.position.set(0, 3.6, 0);
+                this.roomGroup.add(iceLight);
+
+                // 천장 고드름
+                const icicleMat = new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.72, roughness: 0.1 });
+                [[-2.4, -2.5], [2.2, -2.2], [-2.8, 1.8], [2.6, 2.3], [0.5, 2.7], [-1.2, -0.8]].forEach(([ix, iz]) => {
+                    const icicle = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.65 + Math.random() * 0.45, 6), icicleMat);
+                    icicle.rotation.x = Math.PI;
+                    icicle.position.set(ix, 3.85, iz);
+                    this.roomGroup.add(icicle);
+                });
+
+                this.addAmbientParticles(0xe0f2fe, 85, 'snow');
+
+                // [북쪽 벽 -Z] 얼어붙은 금고문
+                const doorPivot = new THREE.Group();
+                doorPivot.position.set(-1.1, 0, -3.92);
+                const door = new THREE.Mesh(
+                    new THREE.BoxGeometry(2.2, 3.0, 0.2),
+                    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.3, metalness: 0.75 })
+                );
+                door.position.set(1.1, 1.5, 0);
+                const wheel = new THREE.Mesh(
+                    new THREE.TorusGeometry(0.55, 0.07, 12, 24),
+                    new THREE.MeshStandardMaterial({ color: 0x7dd3fc, metalness: 0.85 })
+                );
+                wheel.position.set(1.1, 1.6, 0.14);
+                doorPivot.add(door, wheel);
+                this.registerInteractable(doorPivot, 'c2_door', '얼어붙은 금고문');
+                this.exitDoorPivot = doorPivot;
+                this.exitDoorType = 'swing';
+
+                const kpGrp = new THREE.Group();
+                const kp = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.55, 0.78, 0.12),
+                    new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0284c7, emissiveIntensity: 0.35 })
+                );
+                kp.position.set(1.62, 1.65, -3.93);
+                kpGrp.add(kp);
+                this.registerInteractable(kpGrp, 'c2_keypad', '금고 보안 키패드');
+
+                // [동쪽 벽 +X] 거대한 얼음 덩어리
+                const iceGrp = new THREE.Group();
+                const pedestal = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.4, 0.45, 1.8),
+                    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.6 })
+                );
+                pedestal.position.set(3.0, 0.22, 0);
+                iceGrp.add(pedestal);
+
+                if (!f.iceMelted) {
+                    const iceBlock = new THREE.Mesh(
+                        new THREE.DodecahedronGeometry(0.95, 0),
+                        new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.68, roughness: 0.1, metalness: 0.1 })
+                    );
+                    iceBlock.position.set(3.0, 1.15, 0);
+                    iceGrp.add(iceBlock);
+                    this.registerInteractable(iceGrp, 'c2_iceblock', '거대한 얼음 덩어리 (무언가 얼어붙어 있다)');
+                } else {
+                    const plateTex = this.makeCanvasTexture(256, 200, (ctx, w, h) => {
+                        ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, w, h);
+                        ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 8; ctx.strokeRect(4, 4, w - 8, h - 8);
+                        ctx.fillStyle = '#38bdf8'; ctx.font = 'bold 46px monospace'; ctx.textAlign = 'center';
+                        ctx.fillText('12 ÷ 3 = ?', w / 2, 118);
+                    });
+                    const plate = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.15, 0.9, 1.15),
+                        new THREE.MeshStandardMaterial({ map: plateTex })
+                    );
+                    plate.position.set(3.0, 0.92, 0);
+                    iceGrp.add(plate);
+                    this.registerInteractable(iceGrp, 'c2_iceblock', '해빙된 금속판 (12 ÷ 3 = ?)');
+                }
+
+                if (f.iceMelted && !f.tookKey) {
+                    const keyGrp = new THREE.Group();
+                    const keyMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.16, 0.08, 0.36),
+                        new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0xb45309, emissiveIntensity: 0.4, metalness: 0.8 })
+                    );
+                    keyMesh.position.set(2.55, 0.5, 0.62);
+                    keyGrp.add(keyMesh);
+                    this.registerInteractable(keyGrp, 'c2_key', '황동 열쇠');
+                }
+
+                // [남쪽 벽 +Z] 멈춘 시계 + 잠긴 캐비닛 + 방풍 라이터
+                const clockGrp = new THREE.Group();
+                const clockTex = this.makeCanvasTexture(256, 256, (ctx, w, h) => {
+                    ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(128, 128, 120, 0, Math.PI * 2); ctx.fill();
+                    ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 10; ctx.stroke();
+                    ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 26px monospace'; ctx.textAlign = 'center';
+                    ctx.fillText('12', 128, 42); ctx.fillText('6', 128, 232);
+                    ctx.fillText('9', 36, 138);
+                    ctx.fillStyle = '#ef4444'; ctx.fillText('3', 220, 138);
+                    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(128, 128); ctx.lineTo(128, 56); ctx.stroke();
+                    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(128, 128); ctx.lineTo(192, 128); ctx.stroke();
+                });
+                const clockMesh = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.65, 0.65, 0.1, 32),
+                    new THREE.MeshStandardMaterial({ map: clockTex })
+                );
+                clockMesh.rotation.x = Math.PI / 2;
+                clockMesh.rotation.y = Math.PI;
+                clockMesh.position.set(-1.35, 2.35, 3.92);
+                clockGrp.add(clockMesh);
+                this.registerInteractable(clockGrp, 'c2_clock', '얼어붙어 멈춘 시계 (3시 정각)');
+
+                const cabGrp = new THREE.Group();
+                const cabBody = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.5, 1.5, 0.85),
+                    new THREE.MeshStandardMaterial({ color: f.cabinetOpen ? 0x0c4a6e : 0x1e293b, roughness: 0.6 })
+                );
+                cabBody.position.set(1.15, 0.75, 3.5);
+                cabGrp.add(cabBody);
+                this.registerInteractable(cabGrp, 'c2_cabinet', f.cabinetOpen ? '열린 캐비닛 (안쪽 확인)' : '잠긴 캐비닛 (열쇠 필요)');
+
+                if (!f.tookLighter) {
+                    const lGrp = new THREE.Group();
+                    const lMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.18, 0.34, 0.12),
+                        new THREE.MeshStandardMaterial({ color: 0xdc2626, emissive: 0x7f1d1d, emissiveIntensity: 0.35 })
+                    );
+                    lMesh.position.set(0.75, 1.67, 3.45);
+                    lGrp.add(lMesh);
+                    this.registerInteractable(lGrp, 'c2_lighter', '방풍 라이터');
+                }
+
+                // [서쪽 벽 -X] 가스 난로
+                const heatGrp = new THREE.Group();
+                const hTex = this.makeCanvasTexture(256, 300, (ctx, w, h) => {
+                    ctx.fillStyle = '#18181b'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = f.heaterLit ? '#f97316' : '#52525b'; ctx.lineWidth = 10; ctx.strokeRect(5, 5, w - 10, h - 10);
+                    ctx.fillStyle = '#09090b'; ctx.fillRect(28, 30, 200, 100);
+                    if (f.heaterLit) {
+                        ctx.fillStyle = '#fb923c'; ctx.font = 'bold 74px serif'; ctx.textAlign = 'center';
+                        ctx.fillText('VI', w / 2, 104);
+                        ctx.fillStyle = '#f97316'; ctx.beginPath(); ctx.arc(128, 225, 52, 0, Math.PI * 2); ctx.fill();
+                        ctx.fillStyle = '#fde047'; ctx.beginPath(); ctx.arc(128, 232, 30, 0, Math.PI * 2); ctx.fill();
+                    } else {
+                        ctx.fillStyle = '#52525b'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center';
+                        ctx.fillText('점화 필요', w / 2, 88);
+                    }
+                });
+                const hMesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.95, 1.8, 1.45),
+                    new THREE.MeshStandardMaterial({ map: hTex, roughness: 0.5 })
+                );
+                hMesh.position.set(-3.45, 0.9, 0);
+                heatGrp.add(hMesh);
+                if (f.heaterLit) {
+                    const fireLight = new THREE.PointLight(0xff7722, 1.5, 8);
+                    fireLight.position.set(-2.5, 1.3, 0);
+                    this.roomGroup.add(fireLight);
+                }
+                this.registerInteractable(heatGrp, 'c2_heater', f.heaterLit ? '점화된 가스 난로 (로마숫자 VI)' : '꺼진 가스 난로');
+            },
+
+            /* ==========================================================
+             * CHAPTER 3: 3D 최종 제어실
+             * ========================================================== */
+            buildChapter3() {
+                const f = game.flags;
+                const wallTex = this.makeCanvasTexture(512, 512, (ctx, w, h) => {
+                    ctx.fillStyle = '#0a1415'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#162c2e'; ctx.lineWidth = 6;
+                    ctx.strokeRect(12, 12, w - 24, h - 24);
+                    ctx.fillStyle = '#1f2937'; ctx.fillRect(0, h - 68, w, 68);
+                    ctx.fillStyle = '#ca8a04';
+                    for (let x = -60; x < w; x += 48) {
+                        ctx.beginPath();
+                        ctx.moveTo(x, h); ctx.lineTo(x + 22, h);
+                        ctx.lineTo(x + 48, h - 68); ctx.lineTo(x + 26, h - 68);
+                        ctx.fill();
+                    }
+                });
+                const floorTex = this.makeCanvasTexture(512, 512, (ctx, w, h) => {
+                    ctx.fillStyle = '#070e0f'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = f.powerOn ? 'rgba(16,185,129,0.22)' : 'rgba(239,68,68,0.16)';
+                    ctx.lineWidth = 4;
+                    for (let i = 0; i < w; i += 64) {
+                        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, h); ctx.stroke();
+                        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(w, i); ctx.stroke();
+                    }
+                });
+
+                this.buildRoomShell({
+                    wallTex, floorTex,
+                    ceilColor: 0x050a0b, trimColor: f.powerOn ? 0x10b981 : 0x3f3f46, pillarColor: 0x18181b,
+                    corridorColor: 0x111827, corridorLightColor: 0xf8fafc, exitGlowColor: 0xffffff
+                });
+
+                this.roomGroup.add(new THREE.AmbientLight(f.powerOn ? 0xa7f3d0 : 0x7f1d1d, f.powerOn ? 0.68 : 0.48));
+                const mainLight = new THREE.PointLight(f.powerOn ? 0x10b981 : 0xef4444, 1.3, 15);
+                mainLight.position.set(0, 3.6, 0);
+                this.roomGroup.add(mainLight);
+
+                // 구석 서버 랙
+                const rackMat = new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.6, roughness: 0.4 });
+                [[-3.3, 3.2], [3.3, 3.2]].forEach(([rx, rz]) => {
+                    const rack = new THREE.Mesh(new THREE.BoxGeometry(0.95, 2.7, 0.85), rackMat);
+                    rack.position.set(rx, 1.35, rz);
+                    this.roomGroup.add(rack);
+                    const led = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.08, 0.05), new THREE.MeshBasicMaterial({ color: f.powerOn ? 0x10b981 : 0xef4444 }));
+                    led.position.set(rx, 2.2, rz - 0.43);
+                    this.roomGroup.add(led);
+                    this.animTargets.push({ type: 'pulse', mesh: led, base: 1 });
+                });
+
+                // 복도 끝 EXIT 표지판
+                const exitSignTex = this.makeCanvasTexture(256, 96, (ctx, w, h) => {
+                    ctx.fillStyle = '#064e3b'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#34d399'; ctx.lineWidth = 6; ctx.strokeRect(4, 4, w - 8, h - 8);
+                    ctx.fillStyle = '#ecfdf5'; ctx.font = 'bold 54px monospace'; ctx.textAlign = 'center';
+                    ctx.fillText('EXIT ➔', w / 2, 66);
+                });
+                const exitSign = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.55, 0.1), new THREE.MeshBasicMaterial({ map: exitSignTex }));
+                exitSign.position.set(0, 2.8, -11.4);
+                this.roomGroup.add(exitSign);
+
+                this.addAmbientParticles(f.powerOn ? 0x34d399 : 0xf87171, 55, 'dust');
+
+                // [북쪽 벽 -Z] 최종 탈출 해치
+                const hatchGrp = new THREE.Group();
+                const hatch = new THREE.Mesh(
+                    new THREE.BoxGeometry(2.24, 3.0, 0.2),
+                    new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.75, roughness: 0.28 })
+                );
+                hatch.position.set(0, 1.5, -3.92);
+                const ring = new THREE.Mesh(
+                    new THREE.TorusGeometry(0.68, 0.08, 14, 32),
+                    new THREE.MeshBasicMaterial({ color: f.powerOn ? 0x10b981 : 0xef4444 })
+                );
+                ring.position.set(0, 1.65, -3.79);
+                hatchGrp.add(hatch, ring);
+                this.registerInteractable(hatchGrp, 'c3_hatch', f.powerOn ? '최종 탈출 해치 (전력 공급됨)' : '최종 탈출 해치 (전력 차단됨)');
+                this.exitDoorObj = hatchGrp;
+                this.exitDoorType = 'slide';
+
+                const kpGrp = new THREE.Group();
+                const kp = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.55, 0.78, 0.12),
+                    new THREE.MeshStandardMaterial({ color: 0x09090b, emissive: f.powerOn ? 0x10b981 : 0x3f3f46, emissiveIntensity: 0.45 })
+                );
+                kp.position.set(1.65, 1.65, -3.92);
+                kpGrp.add(kp);
+                this.registerInteractable(kpGrp, 'c3_keypad', '마스터 키패드');
+
+                // 북쪽 UV 벽면
+                const uvWallGrp = new THREE.Group();
+                const uvWallTex = this.makeCanvasTexture(256, 200, (ctx, w, h) => {
+                    ctx.fillStyle = '#0c1415'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = f.uvWallRevealed ? '#a855f7' : '#27272a'; ctx.lineWidth = 6; ctx.strokeRect(4, 4, w - 8, h - 8);
+                    if (f.uvWallRevealed) {
+                        ctx.fillStyle = '#d8b4fe'; ctx.font = 'bold 44px monospace'; ctx.textAlign = 'center';
+                        ctx.fillText('◆ = ▲ + 1', w / 2, 118);
+                    } else {
+                        ctx.fillStyle = '#52525b'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center';
+                        ctx.fillText('미세한 형광 흔적', w / 2, 108);
+                    }
+                });
+                const uvWall = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.95, 0.06), new THREE.MeshStandardMaterial({ map: uvWallTex }));
+                uvWall.position.set(-2.1, 1.75, -3.95);
+                uvWallGrp.add(uvWall);
+                this.registerInteractable(uvWallGrp, 'c3_uv_wall', f.uvWallRevealed ? 'UV 벽면 (◆ = ▲ + 1)' : '의심스러운 어두운 벽면');
+
+                // [동쪽 벽 +X] 중앙 제어 데스크
+                const desk = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.1, 0.1, 3.2),
+                    new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.5 })
+                );
+                desk.position.set(3.2, 0.95, 0);
+                this.roomGroup.add(desk);
+
+                if (!f.tookManual) {
+                    const mGrp = new THREE.Group();
+                    const mMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.45, 0.06, 0.58),
+                        new THREE.MeshStandardMaterial({ color: 0x059669, emissive: 0x064e3b, emissiveIntensity: 0.4 })
+                    );
+                    mMesh.position.set(3.15, 1.03, -0.95);
+                    mGrp.add(mMesh);
+                    this.registerInteractable(mGrp, 'c3_manual', '차단기 논리 매뉴얼');
+                }
+
+                if (!f.tookUV) {
+                    const uGrp = new THREE.Group();
+                    const uMesh = new THREE.Mesh(
+                        new THREE.CylinderGeometry(0.08, 0.07, 0.48, 16),
+                        new THREE.MeshStandardMaterial({ color: 0x6b21a8, emissive: 0x3b0764, emissiveIntensity: 0.4 })
+                    );
+                    uMesh.rotation.x = Math.PI / 2;
+                    uMesh.position.set(3.1, 1.08, 0.95);
+                    uGrp.add(uMesh);
+                    this.registerInteractable(uGrp, 'c3_uv_pickup', '방전된 UV 손전등');
+                }
+
+                // UV 금속판
+                const plateGrp = new THREE.Group();
+                const plateTex = this.makeCanvasTexture(300, 200, (ctx, w, h) => {
+                    ctx.fillStyle = '#18181b'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = f.uvDeskRevealed ? '#a855f7' : '#52525b'; ctx.lineWidth = 8; ctx.strokeRect(4, 4, w - 8, h - 8);
+                    if (f.uvDeskRevealed) {
+                        ctx.fillStyle = '#d8b4fe'; ctx.font = 'bold 40px monospace'; ctx.textAlign = 'center';
+                        ctx.fillText('■ = 5', w / 2, 82);
+                        ctx.fillText('● = ■ - 3', w / 2, 145);
+                    } else {
+                        ctx.fillStyle = '#71717a'; ctx.font = 'bold 20px sans-serif'; ctx.textAlign = 'center';
+                        ctx.fillText('빈 금속판 (UV 빛 필요)', w / 2, 108);
+                    }
+                });
+                const plateMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.0, 1.5), new THREE.MeshStandardMaterial({ map: plateTex }));
+                plateMesh.position.set(3.92, 1.95, 0);
+                plateGrp.add(plateMesh);
+                this.registerInteractable(plateGrp, 'c3_uv_plate', f.uvDeskRevealed ? 'UV 금속판 (■=5, ●=■-3)' : '빈 금속판');
+
+                // [남쪽 벽 +Z] 메인 보안 모니터 + 포스트잇
+                const monGrp = new THREE.Group();
+                const monTex = this.makeCanvasTexture(512, 280, (ctx, w, h) => {
+                    ctx.fillStyle = f.powerOn ? '#022c22' : '#09090b'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#52525b'; ctx.lineWidth = 14; ctx.strokeRect(0, 0, w, h);
+                    if (f.powerOn) {
+                        ctx.fillStyle = '#34d399'; ctx.font = 'bold 22px monospace'; ctx.textAlign = 'center';
+                        ctx.fillText('MASTER OVERRIDE SEQUENCE', w / 2, 68);
+                        ctx.fillStyle = '#fef08a'; ctx.font = 'bold 72px sans-serif';
+                        ctx.fillText('▲  ●  ■  ◆', w / 2, 168);
+                        ctx.fillStyle = '#6ee7b7'; ctx.font = 'bold 20px sans-serif';
+                        ctx.fillText('각 기호를 연립 해독해 입력하라', w / 2, 228);
+                    } else {
+                        ctx.fillStyle = '#ef4444'; ctx.font = 'bold 28px monospace'; ctx.textAlign = 'center';
+                        ctx.fillText('[ POWER OFFLINE ]', w / 2, 150);
+                    }
+                });
+                const monMesh = new THREE.Mesh(new THREE.BoxGeometry(3.1, 1.75, 0.14), new THREE.MeshStandardMaterial({ map: monTex }));
+                monMesh.position.set(0, 2.0, 3.92);
+                monGrp.add(monMesh);
+                this.registerInteractable(monGrp, 'c3_monitor', '메인 보안 모니터');
+
+                const noteGrp = new THREE.Group();
+                const noteTex = this.makeCanvasTexture(160, 160, (ctx, w, h) => {
+                    ctx.fillStyle = '#fef08a'; ctx.fillRect(0, 0, w, h);
+                    ctx.fillStyle = '#18181b'; ctx.font = 'bold 34px monospace'; ctx.textAlign = 'center';
+                    ctx.fillText('▲ + 2', w / 2, 72);
+                    ctx.fillText('= 9', w / 2, 122);
+                });
+                const noteMesh = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.04), new THREE.MeshStandardMaterial({ map: noteTex }));
+                noteMesh.position.set(-2.05, 1.85, 3.95);
+                noteGrp.add(noteMesh);
+                this.registerInteractable(noteGrp, 'c3_note', '노란 포스트잇 (▲ + 2 = 9)');
+
+                // [서쪽 벽 -X] 4채널 전력 차단기 + 배터리
+                const panelBack = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.12, 1.7, 2.5),
+                    new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.5 })
+                );
+                panelBack.position.set(-3.92, 1.9, 0);
+                this.roomGroup.add(panelBack);
+
+                for (let i = 0; i < 4; i++) {
+                    const isOn = f.switches[i];
+                    const swGrp = new THREE.Group();
+                    const swTex = this.makeCanvasTexture(100, 180, (ctx, w, h) => {
+                        ctx.fillStyle = '#09090b'; ctx.fillRect(0, 0, w, h);
+                        ctx.strokeStyle = isOn ? '#10b981' : '#52525b'; ctx.lineWidth = 6; ctx.strokeRect(3, 3, w - 6, h - 6);
+                        ctx.fillStyle = isOn ? '#10b981' : '#3f3f46';
+                        ctx.fillRect(14, isOn ? 18 : 92, 72, 68);
+                        ctx.fillStyle = '#fff'; ctx.font = 'bold 26px monospace'; ctx.textAlign = 'center';
+                        ctx.fillText(isOn ? 'ON' : 'OFF', w / 2, isOn ? 62 : 136);
+                    });
+                    const swMesh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.92, 0.42), new THREE.MeshStandardMaterial({ map: swTex }));
+                    swMesh.position.set(-3.84, 1.9, -0.85 + i * 0.57);
+                    swGrp.add(swMesh);
+                    this.registerInteractable(swGrp, `c3_sw_${i}`, `차단기 스위치 #${i + 1} (${isOn ? 'ON' : 'OFF'})`);
+                }
+
+                if (!f.tookBattery) {
+                    const batGrp = new THREE.Group();
+                    const batMesh = new THREE.Mesh(
+                        new THREE.BoxGeometry(0.24, 0.28, 0.16),
+                        new THREE.MeshStandardMaterial({ color: 0xeab308, emissive: 0x854d0e, emissiveIntensity: 0.45 })
+                    );
+                    batMesh.position.set(-3.55, 0.65, 1.65);
+                    batGrp.add(batMesh);
+                    this.registerInteractable(batGrp, 'c3_battery', '9V 리튬 배터리');
+                }
+            },
+
+            // 마우스/터치 드래그 및 3D 클릭 이벤트
+            bindCanvasEvents(container) {
+                const getMouseNDC = (clientX, clientY) => {
+                    const rect = container.getBoundingClientRect();
+                    this.mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+                    this.mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+                };
+
+                container.addEventListener('mousedown', (e) => {
+                    if (this.cinematicMode) return;
+                    this.isDragging = true;
+                    this.dragMoved = false;
+                    this.prevMouseX = e.clientX;
+                    this.prevMouseY = e.clientY;
+                });
+
+                window.addEventListener('mousemove', (e) => {
+                    if (this.cinematicMode) return;
+                    if (this.isDragging) {
+                        const dx = e.clientX - this.prevMouseX;
+                        const dy = e.clientY - this.prevMouseY;
+                        if (Math.abs(dx) > 4 || Math.abs(dy) > 4) this.dragMoved = true;
+                        this.targetYaw += dx * 0.0055;
+                        this.targetPitch = Math.max(-0.42, Math.min(0.42, this.targetPitch + dy * 0.004));
+                        this.prevMouseX = e.clientX;
+                        this.prevMouseY = e.clientY;
+                        this.updateCompassFromYaw();
+                        return;
+                    }
+
+                    if (game.ended) return;
+                    getMouseNDC(e.clientX, e.clientY);
+                    this.raycaster.setFromCamera(this.mouse, this.camera);
+                    const hits = this.raycaster.intersectObjects(this.interactables, false);
+                    const tooltip = document.getElementById('hover-tooltip');
+                    if (hits.length > 0) {
+                        const obj = hits[0].object;
+                        this.hoveredObj = obj;
+                        container.classList.add('hovering-object');
+                        tooltip.textContent = `🔍 ${obj.userData.interactLabel}`;
+                        tooltip.classList.remove('hidden');
+                    } else {
+                        this.hoveredObj = null;
+                        container.classList.remove('hovering-object');
+                        tooltip.classList.add('hidden');
+                    }
+                });
+
+                window.addEventListener('mouseup', () => {
+                    this.isDragging = false;
+                });
+
+                container.addEventListener('click', (e) => {
+                    if (this.dragMoved || game.ended || this.cinematicMode) return;
+                    SoundFX.init();
+                    getMouseNDC(e.clientX, e.clientY);
+                    this.raycaster.setFromCamera(this.mouse, this.camera);
+                    const hits = this.raycaster.intersectObjects(this.interactables, false);
+                    if (hits.length > 0) {
+                        handleObjectClick(hits[0].object.userData.interactId);
+                    }
+                });
+
+                let tStartX = 0, tStartY = 0;
+                container.addEventListener('touchstart', (e) => {
+                    if (this.cinematicMode) return;
+                    if (e.touches.length === 1) {
+                        tStartX = e.touches[0].clientX;
+                        tStartY = e.touches[0].clientY;
+                        this.dragMoved = false;
+                    }
+                }, { passive: true });
+
+                container.addEventListener('touchmove', (e) => {
+                    if (this.cinematicMode) return;
+                    if (e.touches.length === 1) {
+                        const dx = e.touches[0].clientX - tStartX;
+                        const dy = e.touches[0].clientY - tStartY;
+                        if (Math.abs(dx) > 6 || Math.abs(dy) > 6) this.dragMoved = true;
+                        this.targetYaw += dx * 0.0065;
+                        this.targetPitch = Math.max(-0.4, Math.min(0.4, this.targetPitch + dy * 0.004));
+                        tStartX = e.touches[0].clientX;
+                        tStartY = e.touches[0].clientY;
+                        this.updateCompassFromYaw();
+                    }
+                }, { passive: true });
+            },
+
+            // 3D 반전 엔딩용 검은 정장 습격자 & ROOM 04 강철문 생성
+            spawnTwistActors() {
+                const atk = new THREE.Group();
+                const suitMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.7 });
+                const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.05, 0.34), suitMat);
+                torso.position.y = 1.25;
+                const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16), new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.8 }));
+                head.position.y = 1.98;
+                const tie = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.45, 0.04), new THREE.MeshBasicMaterial({ color: 0x991b1b }));
+                tie.position.set(0, 1.38, -0.18);
+                const legL = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.75, 0.24), suitMat);
+                legL.position.set(-0.18, 0.38, 0);
+                const legR = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.75, 0.24), suitMat);
+                legR.position.set(0.18, 0.38, 0);
+
+                const armPivot = new THREE.Group();
+                armPivot.position.set(-0.42, 1.65, 0);
+                const arm = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.65, 0.18), suitMat);
+                arm.position.set(0, -0.25, -0.12);
+                const baton = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.75, 10), new THREE.MeshStandardMaterial({ color: 0x52525b, metalness: 0.9 }));
+                baton.rotation.x = Math.PI / 2;
+                baton.position.set(0, -0.52, -0.45);
+                armPivot.add(arm, baton);
+                armPivot.rotation.x = 1.45;
+
+                atk.add(torso, head, tie, legL, legR, armPivot);
+                atk.position.set(0, 0, -2.0);
+                this.roomGroup.add(atk);
+                this.attackerGroup = atk;
+                this.attackerArm = armPivot;
+                this.attackerTargetZ = -2.0;
+
+                const r4Tex = this.makeCanvasTexture(512, 512, (ctx, w, h) => {
+                    ctx.fillStyle = '#111114'; ctx.fillRect(0, 0, w, h);
+                    ctx.strokeStyle = '#3f3f46'; ctx.lineWidth = 14; ctx.strokeRect(8, 8, w - 16, h - 16);
+                    ctx.fillStyle = '#450a0a'; ctx.fillRect(56, 190, 400, 120);
+                    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 6; ctx.strokeRect(56, 190, 400, 120);
+                    ctx.fillStyle = '#ef4444'; ctx.font = 'bold 48px monospace'; ctx.textAlign = 'center';
+                    ctx.fillText('ROOM 04', w / 2, 245);
+                    ctx.fillStyle = '#fca5a5'; ctx.font = 'bold 28px monospace';
+                    ctx.fillText('[ LOCKED ]', w / 2, 290);
+                });
+                const r4Door = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.6, 0.25), new THREE.MeshStandardMaterial({ map: r4Tex, metalness: 0.7, roughness: 0.35 }));
+                r4Door.position.set(0, 5.2, -1.65);
+                this.roomGroup.add(r4Door);
+                this.room04Door = r4Door;
+            },
+
+            animate() {
+                requestAnimationFrame(() => this.animate());
+
+                const t = performance.now() * 0.003;
+                const lerpSpeed = this.cinematicMode ? 0.07 : 0.13;
+
+                this.currentYaw += (this.targetYaw - this.currentYaw) * lerpSpeed;
+                this.currentPitch += (this.targetPitch - this.currentPitch) * lerpSpeed;
+                this.currentRoll += (this.targetRoll - this.currentRoll) * lerpSpeed;
+                this.currentPos.lerp(this.targetPos, this.cinematicMode ? 0.045 : 0.12);
+
+                const bobY = this.walkBobAmount > 0 ? Math.sin(t * 4.5) * this.walkBobAmount : 0;
+                const shakeX = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity : 0;
+                const shakeY = this.shakeIntensity > 0 ? (Math.random() - 0.5) * this.shakeIntensity : 0;
+                if (this.shakeIntensity > 0.002) this.shakeIntensity *= 0.91;
+                else this.shakeIntensity = 0;
+
+                this.camera.position.set(this.currentPos.x + shakeX, this.currentPos.y + bobY + shakeY, this.currentPos.z);
+                this.camera.rotation.y = this.currentYaw;
+                this.camera.rotation.x = this.currentPitch;
+                this.camera.rotation.z = this.currentRoll;
+
+                if (this.exitDoorOpening && this.exitDoorProgress < 1) {
+                    this.exitDoorProgress = Math.min(1, this.exitDoorProgress + 0.022);
+                    const ease = 1 - Math.pow(1 - this.exitDoorProgress, 3);
+                    if (this.exitDoorType === 'shutter' && this.exitDoorObj) {
+                        this.exitDoorObj.position.y = ease * 3.1;
+                    } else if (this.exitDoorType === 'swing' && this.exitDoorPivot) {
+                        this.exitDoorPivot.rotation.y = -ease * (Math.PI * 0.62);
+                    } else if (this.exitDoorType === 'slide' && this.exitDoorObj) {
+                        this.exitDoorObj.position.x = -ease * 2.35;
+                    }
+                }
+
+                if (this.attackerGroup) {
+                    this.attackerGroup.position.z += (this.attackerTargetZ - this.attackerGroup.position.z) * 0.06;
+                    if (this.attackerSwing && this.attackerArm) {
+                        this.attackerArm.rotation.x += (-0.55 - this.attackerArm.rotation.x) * 0.28;
+                    }
+                }
+
+                if (this.room04DoorClosing && this.room04Door) {
+                    this.room04Door.position.y += (1.75 - this.room04Door.position.y) * 0.25;
+                }
+
+                this.animTargets.forEach(item => {
+                    if (item.type === 'pulse') {
+                        const s = 0.85 + Math.sin(t) * 0.15;
+                        item.mesh.scale.set(1, s, 1);
+                    }
+                });
+
+                if (this.particles) {
+                    const pos = this.particles.geometry.attributes.position.array;
+                    for (let i = 0; i < pos.length; i += 3) {
+                        if (this.particleMode === 'embers') {
+                            pos[i + 1] += 0.012;
+                            if (pos[i + 1] > 4.0) pos[i + 1] = 0.1;
+                        } else if (this.particleMode === 'snow') {
+                            pos[i + 1] -= 0.014;
+                            pos[i] += Math.sin(t + i) * 0.004;
+                            if (pos[i + 1] < 0.05) pos[i + 1] = 3.95;
+                        } else {
+                            pos[i + 1] += Math.sin(t + i) * 0.002;
+                        }
+                    }
+                    this.particles.geometry.attributes.position.needsUpdate = true;
+                }
+
+                this.renderer.render(this.scene, this.camera);
+            }
+        };
+
+        /**
+         * ============================================================
+         * 5. 챕터 초기화 & 심화 퍼즐 상호작용
+         * ============================================================
+         */
+        function initChapter(chapterId) {
+            clearCinematicTimers();
+            closeAllModals();
+            const twistOverlay = document.getElementById('twist-ending-overlay');
+            twistOverlay.classList.add('hidden');
+            twistOverlay.classList.remove('flex');
+
+            const ch = CHAPTERS[chapterId];
+            game.chapter = chapterId;
+            game.dir = 0;
+            game.timeLeft = ch.duration;
+            game.penalty = 0;
+            game.ended = false;
+            game.selectedItem = null;
+            game.clues = [];
+            keypadBuffer = '';
+
+            if (chapterId === 1) {
+                game.inventory = ['invitation'];
+                game.flags = { foundPin: false, tookCup: false, hotWaterUnlocked: false, revealedFrame: false };
+                setSubtitle('🔥 강철 셔터가 닫히고 천장 열선이 달아오릅니다! 인벤토리의 [초대장]을 확인하고 3D 공간을 탐색하세요.');
+            } else if (chapterId === 2) {
+                game.inventory = [];
+                game.flags = { tookLighter: false, heaterLit: false, iceMelted: false, tookKey: false, clockChecked: false, cabinetOpen: false, tookChart: false };
+                setSubtitle('❄️ 혹한의 호수실에 갇혔습니다! 체온이 떨어지기 전에 주변을 둘러보고 열원을 찾으세요.');
+            } else {
+                game.inventory = [];
+                game.flags = { tookManual: false, tookUV: false, tookBattery: false, uvDeskRevealed: false, uvWallRevealed: false, noteChecked: false, powerOn: false, switches: [false, false, false, false] };
+                setSubtitle('☣️ 최종 제어실입니다. 산소 농도가 낮아지고 있습니다! 먼저 서쪽 4채널 전력 차단기를 복구하세요.');
+            }
+
+            // 3D 카메라 및 시네마틱 상태 초기화
+            Engine3D.cinematicMode = false;
+            Engine3D.walkBobAmount = 0;
+            Engine3D.shakeIntensity = 0;
+            Engine3D.targetYaw = 0;
+            Engine3D.currentYaw = 0;
+            Engine3D.targetPitch = 0;
+            Engine3D.currentPitch = 0;
+            Engine3D.targetRoll = 0;
+            Engine3D.currentRoll = 0;
+            Engine3D.targetPos.set(0, 1.65, 0);
+            Engine3D.currentPos.set(0, 1.65, 0);
+
+            Engine3D.rebuildCurrentChapter();
+            renderInventory();
+            updateHUD();
+            startTimer();
+        }
+
+        function handleObjectClick(id) {
+            if (game.ended) return;
+            const f = game.flags;
+            const eq = game.selectedItem;
+
+            // ---------------- CHAPTER 1 (정답: 8329) ----------------
+            if (id === 'c1_door') {
+                SoundFX.beep(220, '16n');
+                setSubtitle('두꺼운 강철 셔터로 완전히 봉쇄되어 있습니다. 오른쪽 4자리 보안 키패드를 풀어야 합니다.');
+            } else if (id === 'c1_keypad') {
+                SoundFX.beep(660, '32n');
+                openKeypad();
+            } else if (id === 'c1_floor_sign') {
+                SoundFX.beep(580, '32n');
+                addClue('미노스 타워 42층 — 잡지 42페이지와 연관');
+                setSubtitle('벽면에 [ MINOS 42F ] 표지판이 붙어 있습니다. 초대장에서 언급한 "42층의 진실"과 관련이 있을까요?');
+            } else if (id === 'c1_sofa') {
+                if (!f.foundPin) {
+                    f.foundPin = true;
+                    addItem('safety_pin');
+                    setSubtitle('가죽 소파 쿠션 틈새에서 붉은 [온수 잠금해제 키]를 발견했습니다!');
+                    Engine3D.rebuildCurrentChapter();
+                } else {
+                    SoundFX.beep(320, '32n');
+                    setSubtitle('소파 틈새를 더 뒤져보았지만 다른 물건은 없습니다.');
+                }
+            } else if (id === 'c1_coaster') {
+                SoundFX.beep(540, '32n');
+                addClue('코스터 뒷면 문구: "진실은 180° 거꾸로 뒤집혀 있다"');
+                openInspect('검은색 코스터 뒷면', `
+                    <div class="bg-zinc-950 border border-zinc-700 rounded-xl p-4 text-center space-y-2">
+                        <p class="text-amber-300 font-bold text-base">"잡지 속 숫자는 180° 거꾸로 뒤집어 읽어라"</p>
+                        <p class="text-xs text-zinc-400">코스터 뒷면에 희미하게 새겨진 문구입니다.</p>
+                    </div>
+                `);
+                setSubtitle('코스터를 뒤집어 보니 "180° 거꾸로 뒤집어 읽어라"라는 문구가 적혀 있습니다!');
+            } else if (id === 'c1_cup') {
+                f.tookCup = true;
+                addItem('glass_cup');
+                setSubtitle('[투명한 유리컵]을 챙겼습니다. 서쪽 냉온수기에서 90°C 뜨거운 물을 담을 수 있을 것 같습니다.');
+                Engine3D.rebuildCurrentChapter();
+            } else if (id === 'c1_magazine') {
+                SoundFX.beep(600, '32n');
+                addClue('잡지 《월간 미노스》 42페이지: 붉은 동그라미 친 숫자 [ 62 ]');
+                openInspect('잡지 《월간 미노스》 42페이지', `
+                    <div class="bg-amber-50 text-zinc-900 rounded-xl p-5 text-center space-y-2 border-2 border-amber-600">
+                        <div class="text-xs font-bold text-amber-800">PAGE 42 — SPECIAL COLUMN</div>
+                        <div class="text-5xl font-mono-led font-black text-red-600 tracking-widest py-2">62</div>
+                        <p class="text-xs text-zinc-700">42페이지 중앙에 붉은 펜으로 굵게 적힌 숫자입니다.<br>(코스터의 힌트를 잊지 마세요!)</p>
+                    </div>
+                `);
+                setSubtitle('잡지 42페이지에서 붉게 표시된 숫자 [ 62 ]를 발견했습니다!');
+            } else if (id === 'c1_dispenser') {
+                if (!f.hotWaterUnlocked) {
+                    if (eq === 'safety_pin') {
+                        f.hotWaterUnlocked = true;
+                        removeItem('safety_pin');
+                        game.selectedItem = null;
+                        SoundFX.item();
+                        setSubtitle('찰칵! 온수 안전잠금이 해제되었습니다. 이제 [투명한 유리컵]으로 90°C 뜨거운 물을 받으세요!');
+                        Engine3D.rebuildCurrentChapter();
+                        renderInventory();
+                    } else {
+                        SoundFX.error();
+                        setSubtitle('온수 버튼에 안전잠금이 걸려 있습니다. 동쪽 소파 주변에서 [온수 잠금해제 키]를 찾아보세요.');
+                    }
+                } else if (eq === 'glass_cup') {
+                    removeItem('glass_cup');
+                    addItem('hot_water_cup');
+                    game.selectedItem = 'hot_water_cup';
+                    SoundFX.effect();
+                    setSubtitle('쏴아아— 90°C의 [뜨거운 물]을 유리컵에 가득 담았습니다! 남쪽 벽의 새까만 액자에 부어보세요.');
+                    renderInventory();
+                } else {
+                    SoundFX.beep(400, '32n');
+                    setSubtitle('90°C 온수가 활성화되었습니다. 인벤토리에서 [유리컵]을 선택해 클릭하세요.');
+                }
+            } else if (id === 'c1_frame') {
+                if (f.revealedFrame) {
+                    setSubtitle('액자의 숫자 [ 27 ]을 초대장 규칙(자리 바꿈 → 각 +1)대로 변환하세요!');
+                } else if (eq === 'hot_water_cup') {
+                    f.revealedFrame = true;
+                    removeItem('hot_water_cup');
+                    addItem('glass_cup');
+                    game.selectedItem = null;
+                    SoundFX.effect();
+                    addClue('열감지 액자 숫자: [ 27 ] → 초대장 규칙: 자리 바꾼 뒤 각각 +1');
+                    setSubtitle('치이이익—! 90°C 물이 닿자 숫자 [ 27 ]이 나타났습니다! 초대장의 변환 규칙을 적용하세요!');
+                    Engine3D.rebuildCurrentChapter();
+                    renderInventory();
+                } else {
+                    SoundFX.beep(380, '32n');
+                    setSubtitle('80°C 이상의 열기에 반응하는 특수 액자입니다. [뜨거운 물(90°C)]을 부어보세요.');
+                }
+            }
+
+            // ---------------- CHAPTER 2 (정답: 6495) ----------------
+            else if (id === 'c2_door') {
+                SoundFX.beep(220, '16n');
+                setSubtitle('얼어붙은 강철 금고문입니다. 오른쪽 보안 키패드에 4자리를 입력하세요.');
+            } else if (id === 'c2_keypad') {
+                SoundFX.beep(660, '32n');
+                openKeypad();
+            } else if (id === 'c2_lighter') {
+                f.tookLighter = true;
+                addItem('lighter');
+                setSubtitle('[방풍 라이터]를 챙겼습니다! 서쪽의 꺼진 가스 난로에 먼저 불을 붙여보세요.');
+                Engine3D.rebuildCurrentChapter();
+            } else if (id === 'c2_heater') {
+                if (f.heaterLit) {
+                    setSubtitle('난로 불꽃 위로 로마 숫자 [ VI ]가 선명하게 빛나고 있습니다.');
+                } else if (eq === 'lighter') {
+                    f.heaterLit = true;
+                    SoundFX.effect();
+                    addClue('1번째 숫자 (가스 난로): 로마 숫자 [ VI ]');
+                    setSubtitle('화르륵—! 난로가 점화되며 로마 숫자 [ VI ]가 드러났고, 방 안의 성에가 약해졌습니다!');
+                    Engine3D.rebuildCurrentChapter();
+                } else {
+                    SoundFX.beep(340, '32n');
+                    setSubtitle('가스 난로가 꺼져 있습니다. 남쪽 캐비닛 위의 [방풍 라이터]로 점화하세요.');
+                }
+            } else if (id === 'c2_iceblock') {
+                if (f.iceMelted) {
+                    setSubtitle('녹아내린 얼음 속 금속판에 [ 12 ÷ 3 = ? ] 수식이 적혀 있습니다.');
+                } else if (eq === 'lighter') {
+                    if (!f.heaterLit) {
+                        SoundFX.error();
+                        setSubtitle('❄️ 실내 한기가 너무 강해 라이터만으로는 얼음이 녹지 않습니다! 먼저 서쪽 가스 난로에 불을 붙이세요.');
+                    } else {
+                        f.iceMelted = true;
+                        SoundFX.effect();
+                        addClue('2번째 숫자 (얼음 속 수식): [ 12 ÷ 3 = ? ]');
+                        setSubtitle('난로의 온기와 라이터 열기로 얼음이 녹았습니다! 수식 [ 12 ÷ 3 = ? ]과 [황동 열쇠]가 나타났습니다!');
+                        Engine3D.rebuildCurrentChapter();
+                    }
+                } else {
+                    SoundFX.beep(350, '32n');
+                    setSubtitle('거대한 얼음 덩어리 속에 무언가 얼어붙어 있습니다.');
+                }
+            } else if (id === 'c2_key') {
+                f.tookKey = true;
+                addItem('brass_key');
+                setSubtitle('[황동 열쇠]를 획득했습니다! 남쪽 벽의 잠긴 캐비닛을 열어보세요.');
+                Engine3D.rebuildCurrentChapter();
+            } else if (id === 'c2_clock') {
+                f.clockChecked = true;
+                SoundFX.beep(580, '32n');
+                addClue('3번째 숫자 (시계): 3시 정각 — 명판 "거울 속 대칭 시각"');
+                openInspect('얼어붙어 멈춘 벽시계', `
+                    <p>시계가 정확히 <strong class="text-red-400">3시 정각</strong>에 얼어붙어 있습니다.</p>
+                    <div class="bg-zinc-950 border border-cyan-500/40 rounded-xl p-3.5 text-center text-cyan-300 font-bold">
+                        하단 명판: "거울에 비친 좌우 대칭의 시각을 읽어라"
+                    </div>
+                `);
+                setSubtitle('3시에 멈춘 시계 아래 "거울에 비친 좌우 대칭 시각"이라는 명판이 있습니다!');
+            } else if (id === 'c2_cabinet') {
+                if (!f.cabinetOpen) {
+                    if (eq === 'brass_key') {
+                        f.cabinetOpen = true;
+                        removeItem('brass_key');
+                        game.selectedItem = null;
+                        SoundFX.item();
+                        setSubtitle('찰칵! 캐비닛이 열렸습니다. 다시 클릭해 안의 물건을 꺼내세요.');
+                        Engine3D.rebuildCurrentChapter();
+                        renderInventory();
+                    } else {
+                        SoundFX.beep(260, '16n');
+                        setSubtitle('잠긴 캐비닛입니다. 동쪽 얼음에서 얻은 [황동 열쇠]가 필요합니다.');
+                    }
+                } else if (!f.tookChart) {
+                    f.tookChart = true;
+                    addItem('star_chart');
+                    addClue('4번째 숫자 (별자리 관측도): 푸르게 빛나는 별의 개수');
+                    openInspect('🌌 별자리 관측도', ITEMS.star_chart.inspectHtml);
+                    setSubtitle('[별자리 관측도]를 획득했습니다! 붉은/노란 별을 제외하고 푸른 별만 세어보세요.');
+                } else {
+                    setSubtitle('캐비닛 안은 비어 있습니다.');
+                }
+            }
+
+            // ---------------- CHAPTER 3 (정답: 7258) ----------------
+            else if (id === 'c3_hatch') {
+                SoundFX.beep(220, '16n');
+                setSubtitle(f.powerOn ? '전력이 공급되었습니다! 오른쪽 마스터 키패드에 4자리 코드를 입력하세요.' : '전력이 차단되어 있습니다. 서쪽 4채널 차단기를 논리 조건에 맞게 복구하세요.');
+            } else if (id === 'c3_keypad') {
+                if (!f.powerOn) {
+                    SoundFX.error();
+                    setSubtitle('⚠️ 전력이 꺼져 키패드가 응답하지 않습니다. 서쪽 차단기를 먼저 복구하세요!');
+                } else {
+                    SoundFX.beep(660, '32n');
+                    openKeypad();
+                }
+            } else if (id === 'c3_manual') {
+                f.tookManual = true;
+                addItem('manual');
+                addClue('차단기 조건: 2개만 ON / 2번 OFF / 1≠4 / 3=4');
+                openInspect('📘 차단기 논리 매뉴얼', ITEMS.manual.inspectHtml);
+                setSubtitle('[차단기 논리 매뉴얼]을 획득했습니다! 조건을 추리해 서쪽 스위치 4개를 맞추세요.');
+                Engine3D.rebuildCurrentChapter();
+            } else if (id === 'c3_uv_pickup') {
+                f.tookUV = true;
+                addItem('uv_empty');
+                setSubtitle('[방전된 UV 손전등]을 얻었습니다. 서쪽 구석에서 [리튬 배터리]를 찾아 인벤토리에서 결합하세요!');
+                Engine3D.rebuildCurrentChapter();
+            } else if (id === 'c3_battery') {
+                f.tookBattery = true;
+                addItem('battery');
+                setSubtitle('[9V 리튬 배터리]를 획득했습니다! 인벤토리에서 UV 손전등과 배터리를 차례로 클릭해 결합하세요.');
+                Engine3D.rebuildCurrentChapter();
+            } else if (id === 'c3_uv_plate') {
+                if (f.uvDeskRevealed) {
+                    setSubtitle('UV 금속판 단서: [ ■ = 5 ], [ ● = ■ - 3 ]');
+                } else if (eq === 'uv_light') {
+                    f.uvDeskRevealed = true;
+                    SoundFX.item();
+                    addClue('동쪽 UV 금속판: [ ■ = 5 ], [ ● = ■ - 3 ]');
+                    setSubtitle('자외선을 비추자 숨겨진 수식 [ ■ = 5 ], [ ● = ■ - 3 ]이 떠올랐습니다!');
+                    Engine3D.rebuildCurrentChapter();
+                } else {
+                    SoundFX.beep(340, '32n');
+                    setSubtitle('빈 금속판입니다. 배터리를 결합한 [UV 자외선 손전등]을 비춰보세요.');
+                }
+            } else if (id === 'c3_uv_wall') {
+                if (f.uvWallRevealed) {
+                    setSubtitle('북쪽 UV 벽면 단서: [ ◆ = ▲ + 1 ]');
+                } else if (eq === 'uv_light') {
+                    f.uvWallRevealed = true;
+                    SoundFX.item();
+                    addClue('북쪽 UV 벽면: [ ◆ = ▲ + 1 ]');
+                    setSubtitle('어두운 벽면에 UV를 비추자 형광 수식 [ ◆ = ▲ + 1 ]이 나타났습니다!');
+                    Engine3D.rebuildCurrentChapter();
+                } else {
+                    SoundFX.beep(340, '32n');
+                    setSubtitle('벽면에 미세한 형광 흔적이 있습니다. 작동하는 [UV 손전등]으로 비춰보세요.');
+                }
+            } else if (id === 'c3_monitor') {
+                if (!f.powerOn) {
+                    SoundFX.beep(260, '16n');
+                    setSubtitle('모니터 전원이 꺼져 있습니다. 서쪽 차단기 패널에서 전력을 복구하세요.');
+                } else {
+                    SoundFX.beep(660, '32n');
+                    addClue('모니터 암호 순서: [ ▲ ● ■ ◆ ]');
+                    setSubtitle('모니터에 최종 암호 순서 [ ▲ ● ■ ◆ ]가 표시되어 있습니다!');
+                }
+            } else if (id === 'c3_note') {
+                f.noteChecked = true;
+                SoundFX.beep(580, '32n');
+                addClue('모니터 옆 포스트잇: [ ▲ + 2 = 9 ]');
+                setSubtitle('노란 포스트잇에 수식 [ ▲ + 2 = 9 ]가 적혀 있습니다.');
+            } else if (id.startsWith('c3_sw_')) {
+                const idx = Number(id.split('_')[2]);
+                f.switches[idx] = !f.switches[idx];
+                SoundFX.beep(f.switches[idx] ? 680 : 380, '32n');
+                const s = f.switches;
+                if (!s[0] && !s[1] && s[2] && s[3]) {
+                    if (!f.powerOn) {
+                        f.powerOn = true;
+                        SoundFX.success();
+                        setSubtitle('⚡ 논리 회로 일치! 전력이 복구되어 남쪽 모니터와 북쪽 마스터 키패드가 켜졌습니다!');
+                    }
+                } else {
+                    f.powerOn = false;
+                    setSubtitle(`스위치 #${idx + 1} 전환 (${s[idx] ? 'ON' : 'OFF'}). 매뉴얼의 4가지 논리 조건을 모두 만족시켜야 합니다.`);
+                }
+                Engine3D.rebuildCurrentChapter();
+            }
+
+            updateHUD();
+        }
+
+        /**
+         * ============================================================
+         * 6. 인벤토리 (아이템 조합 기능 포함) & HUD
+         * ============================================================
+         */
+        function addItem(id) {
+            if (!game.inventory.includes(id)) {
+                game.inventory.push(id);
+                SoundFX.item();
+                renderInventory();
+            }
+        }
+
+        function removeItem(id) {
+            game.inventory = game.inventory.filter(x => x !== id);
+            if (game.selectedItem === id) game.selectedItem = null;
+            renderInventory();
+        }
+
+        function addClue(text) {
+            if (!game.clues.includes(text)) {
+                game.clues.push(text);
+                updateHUD();
+            }
+        }
+
+        function setSubtitle(msg) {
+            document.getElementById('game-subtitle').textContent = msg;
+        }
+
+        function renderInventory() {
+            const bar = document.getElementById('inventory-bar');
+            const banner = document.getElementById('equipped-banner');
+
+            if (game.selectedItem && ITEMS[game.selectedItem]) {
+                banner.classList.remove('hidden');
+                document.getElementById('equipped-text').textContent = `손에 쥠: ${ITEMS[game.selectedItem].icon} ${ITEMS[game.selectedItem].name}`;
+            } else {
+                banner.classList.add('hidden');
+            }
+
+            if (game.inventory.length === 0) {
+                bar.innerHTML = `<div class="text-xs text-zinc-500 px-2">보유 중인 아이템이 없습니다. 3D 공간의 사물을 클릭해 아이템을 찾으세요.</div>`;
+                return;
+            }
+
+            bar.innerHTML = '';
+            game.inventory.forEach(id => {
+                const item = ITEMS[id];
+                const isSelected = game.selectedItem === id;
+                const slot = document.createElement('div');
+                slot.className = `flex items-center gap-2 px-3 py-2 rounded-xl bg-zinc-950 border ${isSelected ? 'inv-selected' : 'border-zinc-700 hover:border-zinc-500'} transition shrink-0`;
+
+                slot.innerHTML = `
+                    <button class="flex items-center gap-2 text-left" data-select="${id}">
+                        <span class="text-xl">${item.icon}</span>
+                        <span class="text-xs sm:text-sm font-bold ${isSelected ? 'text-amber-300' : 'text-zinc-200'}">${item.name}</span>
+                    </button>
+                    <button class="ml-1 px-1.5 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-300" data-inspect="${id}" title="자세히 보기">🔍</button>
+                `;
+
+                slot.querySelector('[data-select]').onclick = () => {
+                    SoundFX.init();
+                    if ((game.selectedItem === 'uv_empty' && id === 'battery') ||
+                        (game.selectedItem === 'battery' && id === 'uv_empty')) {
+                        removeItem('uv_empty');
+                        removeItem('battery');
+                        addItem('uv_light');
+                        game.selectedItem = 'uv_light';
+                        SoundFX.success();
+                        setSubtitle('🟣 배터리를 결합해 [UV 자외선 손전등]을 작동시켰습니다! 금속판과 북쪽 벽면을 비춰보세요.');
+                        renderInventory();
+                        return;
+                    }
+
+                    SoundFX.beep(540, '32n');
+                    game.selectedItem = (game.selectedItem === id) ? null : id;
+                    if (game.selectedItem) {
+                        setSubtitle(`[${item.name}]을(를) 손에 들었습니다. 3D 오브젝트나 다른 아이템을 클릭해 사용/조합하세요.`);
+                    }
+                    renderInventory();
+                };
+
+                slot.querySelector('[data-inspect]').onclick = () => {
+                    SoundFX.init();
+                    SoundFX.beep(620, '32n');
+                    openInspect(`${item.icon} ${item.name}`, item.inspectHtml);
+                };
+
+                bar.appendChild(slot);
+            });
+        }
+
+        function getHazardInfo() {
+            const ch = CHAPTERS[game.chapter];
+            const progress = Math.min(1, (ch.duration - game.timeLeft) / ch.duration);
+
+            if (game.chapter === 1) {
+                const temp = Math.min(99, 32 + progress * 53 + game.penalty);
+                const ratio = Math.min(1, (temp - 32) / 53);
+                return {
+                    text: `${temp.toFixed(1)}°C`,
+                    ratio,
+                    dead: temp >= 85,
+                    barClass: 'bg-gradient-to-r from-amber-500 via-orange-500 to-red-600',
+                    vignette: `rgba(220, 38, 38, ${(0.12 + ratio * 0.48).toFixed(2)})`
+                };
+            } else if (game.chapter === 2) {
+                const temp = Math.max(-50, -5 - progress * 35 - game.penalty);
+                const ratio = Math.min(1, Math.abs(temp + 5) / 35);
+                return {
+                    text: `${temp.toFixed(1)}°C`,
+                    ratio,
+                    dead: temp <= -40,
+                    barClass: 'bg-gradient-to-r from-sky-400 via-cyan-400 to-blue-600',
+                    vignette: `rgba(56, 189, 248, ${(0.12 + ratio * 0.45).toFixed(2)})`
+                };
+            } else {
+                const o2 = Math.max(0, 21 - progress * 13 - game.penalty);
+                const ratio = Math.min(1, (21 - o2) / 13);
+                return {
+                    text: `${o2.toFixed(1)}%`,
+                    ratio,
+                    dead: o2 <= 8,
+                    barClass: 'bg-gradient-to-r from-emerald-400 via-amber-400 to-red-600',
+                    vignette: `rgba(16, 185, 129, ${(0.10 + ratio * 0.35).toFixed(2)})`
+                };
+            }
+        }
+
+        function updateHUD() {
+            const ch = CHAPTERS[game.chapter];
+            document.getElementById('hud-chapter-tag').textContent = ch.tag;
+            document.getElementById('hud-chapter-title').textContent = ch.title;
+            document.getElementById('hud-hazard-label').textContent = ch.hazardLabel;
+
+            const mins = String(Math.floor(Math.max(0, game.timeLeft) / 60)).padStart(2, '0');
+            const secs = String(Math.max(0, game.timeLeft) % 60).padStart(2, '0');
+            document.getElementById('hud-timer').textContent = `${mins}:${secs}`;
+
+            const hz = getHazardInfo();
+            document.getElementById('hud-hazard-value').textContent = hz.text;
+            const bar = document.getElementById('hud-hazard-bar');
+            bar.className = `h-full transition-all duration-500 ${hz.barClass}`;
+            bar.style.width = `${Math.max(8, Math.round(hz.ratio * 100))}%`;
+            document.documentElement.style.setProperty('--vignette-color', hz.vignette);
+            document.getElementById('clue-badge').textContent = game.clues.length;
+
+            if (!game.ended && (game.timeLeft <= 0 || hz.dead)) {
+                triggerGameOver();
+            }
+        }
+
+        function startTimer() {
+            if (timerId) clearInterval(timerId);
+            timerId = setInterval(() => {
+                if (game.ended) return;
+                game.timeLeft = Math.max(0, game.timeLeft - 1);
+                updateHUD();
+            }, 1000);
+        }
+
+        /**
+         * ============================================================
+         * 7. 힌트, 단서, 키패드, 3D 탈출 모션 & 반전 엔딩
+         * ============================================================
+         */
+        function openInspect(title, bodyHtml, badge = 'CLOSE-UP') {
+            document.getElementById('inspect-badge').textContent = badge;
+            document.getElementById('inspect-title').textContent = title;
+            document.getElementById('inspect-body').innerHTML = bodyHtml;
+            const m = document.getElementById('inspect-modal');
+            m.classList.remove('hidden'); m.classList.add('flex');
+        }
+
+        function openClueNotebook() {
+            SoundFX.beep(580, '32n');
+            const html = game.clues.length === 0
+                ? `<p class="text-zinc-500 italic">아직 수집한 단서가 없습니다.</p>`
+                : `<ul class="space-y-2">${game.clues.map(c => `<li class="bg-zinc-950 border border-zinc-800 rounded-xl p-3 text-zinc-200 flex gap-2"><span class="text-amber-400">▪</span><span>${c}</span></li>`).join('')}</ul>`;
+            openInspect('📝 발견한 단서 노트', html, CHAPTERS[game.chapter].tag);
+        }
+
+        function showSmartHint() {
+            SoundFX.beep(720, '16n');
+            const f = game.flags;
+            let text = '';
+
+            if (game.chapter === 1) {
+                if (!f.foundPin) text = '<strong>동쪽 가죽 소파</strong> 쿠션 틈에서 <strong>온수 잠금해제 키</strong>를 먼저 찾으세요.';
+                else if (!f.hotWaterUnlocked) text = '<strong>온수 잠금해제 키</strong>를 손에 들고 <strong>서쪽 냉온수기</strong>를 클릭해 잠금을 푸세요.';
+                else if (!f.revealedFrame) text = '<strong>동쪽 테이블의 유리컵</strong>으로 <strong>서쪽 냉온수기</strong>에서 뜨거운 물을 받아 <strong>남쪽 새까만 액자</strong>에 부으세요.';
+                else text = '액자 숫자 <strong>27</strong> → 자리 바꿈(<strong>72</strong>) → 각각 +1 = <strong>83</strong>.<br>잡지 42페이지의 <strong>62</strong> → 180° 회전 = <strong>29</strong>.<br>최종 정답은 <strong>8329</strong>입니다.';
+            } else if (game.chapter === 2) {
+                if (!f.tookLighter) text = '<strong>남쪽 캐비닛 위</strong>에 놓인 <strong>방풍 라이터</strong>를 챙기세요.';
+                else if (!f.heaterLit) text = '<strong>서쪽 가스 난로</strong>에 라이터로 불을 먼저 붙여야 실내 성에가 약해집니다.';
+                else if (!f.iceMelted) text = '이제 <strong>동쪽 얼음 덩어리</strong>를 라이터로 녹여 수식과 <strong>황동 열쇠</strong>를 얻으세요.';
+                else if (!f.tookChart) text = '황동 열쇠로 <strong>남쪽 잠긴 캐비닛</strong>을 열어 <strong>별자리 관측도</strong>를 확인하세요.';
+                else text = '난로 로마숫자 VI(<strong>6</strong>) · 얼음 수식 12÷3(<strong>4</strong>) · 3시의 거울 대칭(<strong>9</strong>) · 푸른 별 개수(<strong>5</strong>).<br>최종 정답은 <strong>6495</strong>입니다.';
+            } else {
+                if (!f.tookManual) text = '<strong>동쪽 데스크</strong>에서 <strong>차단기 논리 매뉴얼</strong>과 <strong>방전된 UV 손전등</strong>을 챙기세요.';
+                else if (!f.powerOn) text = '4가지 논리 조건을 모두 만족하는 유일한 조합은 <strong>1:OFF, 2:OFF, 3:ON, 4:ON</strong>입니다.';
+                else if (!game.inventory.includes('uv_light')) text = '<strong>서쪽 구석의 리튬 배터리</strong>를 챙긴 뒤, 인벤토리에서 <strong>UV 손전등과 배터리를 차례로 클릭해 결합</strong>하세요.';
+                else if (!f.uvDeskRevealed || !f.uvWallRevealed) text = '작동하는 <strong>UV 손전등</strong>을 손에 들고 <strong>동쪽 금속판</strong>과 <strong>북쪽 어두운 벽면</strong>을 비추세요.';
+                else text = '포스트잇 ▲+2=9 → <strong>▲=7</strong><br>금속판 ■=5, ●=■-3 → <strong>●=2, ■=5</strong><br>북쪽벽 ◆=▲+1 → <strong>◆=8</strong><br>최종 정답은 <strong>7258</strong>입니다.';
+            }
+            openInspect('💡 심화 퍼즐 힌트', `<p class="leading-relaxed">${text}</p>`, 'GM HINT');
+        }
+
+        function openKeypad() {
+            const ch = CHAPTERS[game.chapter];
+            keypadBuffer = '';
+            document.getElementById('keypad-title').textContent = `${ch.title} 보안 키패드`;
+            document.getElementById('keypad-hint-plate').textContent = ch.keypadHint;
+            document.getElementById('keypad-display').textContent = '----';
+            document.getElementById('keypad-status').textContent = 'ENTER 4-DIGIT CODE';
+            document.getElementById('keypad-status').className = 'text-[11px] font-mono-led text-zinc-500 mt-1 h-4';
+            const m = document.getElementById('keypad-modal');
+            m.classList.remove('hidden'); m.classList.add('flex');
+        }
+
+        function verifyKeypad(code) {
+            const ch = CHAPTERS[game.chapter];
+            if (code === ch.code) {
+                SoundFX.success();
+                document.getElementById('keypad-status').textContent = 'ACCESS GRANTED!';
+                document.getElementById('keypad-status').className = 'text-[11px] font-mono-led text-emerald-400 font-bold mt-1 h-4';
+                setTimeout(() => {
+                    closeAllModals();
+                    playExitMotion(() => {
+                        if (game.chapter === 3) {
+                            triggerTwistEnding();
+                        } else {
+                            triggerChapterClear();
+                        }
+                    });
+                }, 480);
+            } else {
+                SoundFX.error();
+                game.penalty += (game.chapter === 3 ? 1.8 : 4.5);
+                game.timeLeft = Math.max(0, game.timeLeft - 45);
+                document.getElementById('keypad-status').textContent = 'ERROR! HAZARD SURGE';
+                document.getElementById('keypad-status').className = 'text-[11px] font-mono-led text-red-500 font-bold mt-1 h-4';
+                const box = document.getElementById('keypad-box');
+                box.classList.remove('animate-shake'); void box.offsetWidth; box.classList.add('animate-shake');
+                keypadBuffer = '';
+                document.getElementById('keypad-display').textContent = '----';
+                setSubtitle('🚨 오답! 보안 경보가 울리며 위험도가 급상승했습니다!');
+                updateHUD();
+            }
+        }
+
+        // 비밀번호 해제 시 3D 문 열림 & 방 탈출 모션
+        function playExitMotion(onComplete) {
+            game.ended = true;
+            if (timerId) clearInterval(timerId);
+            Engine3D.cinematicMode = true;
+            document.getElementById('hover-tooltip').classList.add('hidden');
+
+            const k = Math.round(Engine3D.currentYaw / (Math.PI * 2));
+            Engine3D.targetYaw = k * Math.PI * 2;
+            Engine3D.targetPitch = 0;
+            setSubtitle('🔓 잠금 해제! 출입문이 열리고 있습니다...');
+
+            cinematicTimers.push(setTimeout(() => {
+                SoundFX.doorOpen();
+                Engine3D.exitDoorOpening = true;
+            }, 350));
+
+            cinematicTimers.push(setTimeout(() => {
+                SoundFX.footstep();
+                Engine3D.walkBobAmount = 0.045;
+                Engine3D.targetPos.set(0, 1.65, game.chapter === 3 ? -7.2 : -6.2);
+                setSubtitle('🚪 열린 출입문 너머로 발걸음을 옮깁니다...');
+            }, 1350));
+
+            cinematicTimers.push(setTimeout(() => SoundFX.footstep(), 1900));
+            cinematicTimers.push(setTimeout(() => SoundFX.footstep(), 2450));
+
+            cinematicTimers.push(setTimeout(() => {
+                Engine3D.walkBobAmount = 0;
+                onComplete();
+            }, 3000));
+        }
+
+        function triggerChapterClear() {
+            game.ended = true;
+            if (timerId) clearInterval(timerId);
+            if (!game.clearedChapters.includes(game.chapter)) game.clearedChapters.push(game.chapter);
+
+            const ch = CHAPTERS[game.chapter];
+            document.getElementById('end-icon').textContent = '🚪✨';
+            document.getElementById('end-badge').textContent = `${ch.tag} CLEARED`;
+            document.getElementById('end-badge').className = 'text-xs font-mono-led uppercase tracking-widest font-bold mb-1 text-emerald-400';
+            document.getElementById('end-title').textContent = `${ch.title} 탈출 성공!`;
+            document.getElementById('end-desc').innerHTML = `보안 코드 <strong>${ch.code}</strong>를 완벽하게 해독했습니다! 묵직한 문이 열리며 다음 테스트 구역으로 향하는 어두운 통로가 나타납니다.`;
+
+            const btns = document.getElementById('end-buttons');
+            btns.innerHTML = `
+                <button id="end-next" class="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 text-white font-bold">▶ 다음 챕터: ${CHAPTERS[game.chapter + 1].title} 입장</button>
+                <button id="end-replay" class="w-full py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-sm font-medium">현재 챕터 다시 하기</button>
+            `;
+            document.getElementById('end-next').onclick = () => initChapter(game.chapter + 1);
+            document.getElementById('end-replay').onclick = () => initChapter(game.chapter);
+
+            const m = document.getElementById('end-modal');
+            m.classList.remove('hidden'); m.classList.add('flex');
+        }
+
+        function triggerGameOver() {
+            game.ended = true;
+            if (timerId) clearInterval(timerId);
+            SoundFX.error();
+
+            document.getElementById('end-icon').textContent = '💀';
+            document.getElementById('end-badge').textContent = 'ESCAPE FAILED';
+            document.getElementById('end-badge').className = 'text-xs font-mono-led uppercase tracking-widest font-bold mb-1 text-red-500';
+            document.getElementById('end-title').textContent = '탈출 실패 — 한계 도달';
+            document.getElementById('end-desc').textContent = '제한 시간이 종료되거나 방의 위험도가 치명적인 수준에 도달해 의식을 잃고 말았습니다.';
+
+            const btns = document.getElementById('end-buttons');
+            btns.innerHTML = `<button id="end-retry" class="w-full py-3 rounded-xl bg-gradient-to-r from-red-600 to-orange-600 text-white font-bold">🔄 이 챕터 다시 도전하기</button>`;
+            document.getElementById('end-retry').onclick = () => initChapter(game.chapter);
+
+            const m = document.getElementById('end-modal');
+            m.classList.remove('hidden'); m.classList.add('flex');
+        }
+
+        function openChapterSelect() {
+            SoundFX.beep(580, '32n');
+            const list = document.getElementById('chapter-list');
+            list.innerHTML = [1, 2, 3].map(id => {
+                const c = CHAPTERS[id];
+                const isCurrent = game.chapter === id;
+                const isCleared = game.clearedChapters.includes(id);
+                return `
+                    <button data-ch="${id}" class="w-full text-left p-4 rounded-2xl border ${isCurrent ? 'bg-amber-500/15 border-amber-500' : 'bg-zinc-950 border-zinc-800 hover:border-zinc-600'} flex items-center justify-between transition">
+                        <div class="flex items-center gap-3">
+                            <span class="text-2xl">${c.icon}</span>
+                            <div>
+                                <div class="text-[10px] font-mono-led text-zinc-400">${c.tag} ${isCleared ? '· ✅ CLEARED' : ''}</div>
+                                <div class="text-sm sm:text-base font-extrabold text-zinc-100">${c.title}</div>
+                                <div class="text-xs text-zinc-400">${c.subtitle}</div>
+                            </div>
+                        </div>
+                        <span class="text-xs font-bold px-2.5 py-1 rounded-lg ${isCurrent ? 'bg-amber-500 text-zinc-950' : 'bg-zinc-800 text-zinc-200'}">
+                            ${isCurrent ? '진행 중' : '입장'}
+                        </span>
+                    </button>
+                `;
+            }).join('');
+
+            list.querySelectorAll('[data-ch]').forEach(btn => {
+                btn.onclick = () => {
+                    SoundFX.init();
+                    const startModal = document.getElementById('start-modal');
+                    startModal.classList.add('hidden');
+                    startModal.classList.remove('flex');
+                    initChapter(Number(btn.dataset.ch));
+                };
+            });
+
+            const m = document.getElementById('chapter-modal');
+            m.classList.remove('hidden'); m.classList.add('flex');
+        }
+
+        function closeAllModals() {
+            ['inspect-modal', 'keypad-modal', 'chapter-modal', 'end-modal'].forEach(id => {
+                const el = document.getElementById(id);
+                el.classList.add('hidden');
+                el.classList.remove('flex');
+            });
+        }
+
+        /**
+         * ============================================================
+         * 8. 충격의 3D 반전 시네마틱 엔딩
+         * ============================================================
+         */
+        function triggerTwistEnding() {
+            game.ended = true;
+            if (timerId) clearInterval(timerId);
+            if (!game.clearedChapters.includes(3)) game.clearedChapters.push(3);
+
+            const overlay = document.getElementById('twist-ending-overlay');
+            const flash = document.getElementById('twist-flash');
+            const blood = document.getElementById('twist-blood');
+            const stage = document.getElementById('twist-stage');
+            const tag = document.getElementById('twist-tag');
+            const text = document.getElementById('twist-text');
+
+            Engine3D.spawnTwistActors();
+
+            overlay.classList.remove('hidden', 'bg-black/75');
+            overlay.classList.add('flex', 'bg-transparent');
+            stage.style.opacity = '0';
+            stage.style.transform = 'scale(0.95)';
+            flash.style.opacity = '0.75';
+            blood.style.opacity = '0';
+
+            tag.textContent = 'FINAL HATCH OPENED · CODE 7258';
+            tag.className = 'text-[11px] sm:text-xs font-mono-led uppercase tracking-[0.3em] text-emerald-400 font-bold';
+            text.innerHTML = '눈부신 EXIT 불빛이 눈앞에 펼쳐집니다. 마침내 이 지옥 같은 타워에서 벗어났습니다...';
+
+            cinematicTimers.push(setTimeout(() => { flash.style.opacity = '0'; }, 600));
+
+            cinematicTimers.push(setTimeout(() => {
+                SoundFX.footstep();
+                Engine3D.attackerTargetZ = -5.4;
+                tag.textContent = 'WAIT... FOOTSTEPS BEHIND YOU';
+                tag.className = 'text-[11px] sm:text-xs font-mono-led uppercase tracking-[0.3em] text-amber-400 font-bold';
+                text.innerHTML = '그 순간, 등 뒤 제어실 쪽에서 무겁고 규칙적인 발소리가 빠르게 다가옵니다...';
+            }, 2200));
+
+            cinematicTimers.push(setTimeout(() => SoundFX.footstep(), 2700));
+
+            cinematicTimers.push(setTimeout(() => {
+                SoundFX.footstep();
+                Engine3D.targetYaw += Math.PI;
+                Engine3D.targetPitch = 0.08;
+                Engine3D.attackerTargetZ = -5.85;
+                text.innerHTML = '본능적으로 고개를 돌린 순간, 검은 정장의 사내가 둔기를 높이 쳐들고 있었습니다—!';
+            }, 3300));
+
+            cinematicTimers.push(setTimeout(() => {
+                Engine3D.attackerSwing = true;
+                SoundFX.impact();
+                blood.style.opacity = '0.92';
+                Engine3D.shakeIntensity = 0.38;
+                Engine3D.targetPos.set(0, 0.34, -7.1);
+                Engine3D.targetRoll = 0.58;
+                Engine3D.targetPitch = 0.28;
+                tag.textContent = 'CRITICAL IMPACT';
+                tag.className = 'text-[11px] sm:text-xs font-mono-led uppercase tracking-[0.3em] text-red-500 font-bold';
+                text.innerHTML = '<strong class="text-red-400">퍽—!!</strong> 뒤통수에 둔탁한 충격이 작렬하며 바닥으로 쓰러집니다...';
+            }, 4400));
+
+            cinematicTimers.push(setTimeout(() => {
+                blood.style.opacity = '0.45';
+                Engine3D.walkBobAmount = 0.055;
+                Engine3D.targetPos.set(0, 0.36, 1.4);
+                Engine3D.attackerTargetZ = -0.2;
+                Engine3D.targetRoll = -0.25;
+                tag.textContent = 'SUBJECT RECAPTURED';
+                text.innerHTML = '흐릿한 시야 너머로 사내가 당신을 어둠 속으로 질질 끌고 갑니다. <span class="text-red-400 italic">"훌륭한 생존 본능이군. VIP들이 다음 스테이지를 기다리고 있다..."</span>';
+            }, 6400));
+
+            cinematicTimers.push(setTimeout(() => {
+                Engine3D.walkBobAmount = 0;
+                Engine3D.targetRoll = 0;
+                Engine3D.targetPitch = 0;
+                Engine3D.room04DoorClosing = true;
+                SoundFX.doorSlam();
+                Engine3D.shakeIntensity = 0.22;
+                tag.textContent = 'TRUE ENDING — THE ENDLESS LOOP';
+                text.innerHTML = '<strong class="text-red-500">철컥—!</strong> 눈앞에서 [ ROOM 04 ] 강철문이 육중하게 닫혔습니다.';
+            }, 9400));
+
+            cinematicTimers.push(setTimeout(() => {
+                overlay.classList.remove('bg-transparent');
+                overlay.classList.add('bg-black/75');
+                stage.style.opacity = '1';
+                stage.style.transform = 'scale(1)';
+            }, 11200));
+        }
+
+        /**
+         * ============================================================
+         * 9. UI 버튼 & 키보드 이벤트 바인딩
+         * ============================================================
+         */
+        document.getElementById('btn-start-game').onclick = () => {
+            SoundFX.init();
+            const startModal = document.getElementById('start-modal');
+            startModal.classList.add('hidden');
+            startModal.classList.remove('flex');
+            initChapter(1);
+        };
+
+        document.getElementById('btn-start-chapters').onclick = () => {
+            SoundFX.init();
+            openChapterSelect();
+        };
+
+        document.getElementById('btn-turn-left').onclick = () => {
+            SoundFX.init();
+            SoundFX.turn();
+            Engine3D.rotateStep(-1);
+        };
+
+        document.getElementById('btn-turn-right').onclick = () => {
+            SoundFX.init();
+            SoundFX.turn();
+            Engine3D.rotateStep(1);
+        };
+
+        document.getElementById('btn-clues').onclick = () => {
+            SoundFX.init();
+            openClueNotebook();
+        };
+
+        document.getElementById('btn-hint').onclick = () => {
+            SoundFX.init();
+            showSmartHint();
+        };
+
+        document.getElementById('btn-chapters').onclick = () => {
+            SoundFX.init();
+            openChapterSelect();
+        };
+
+        document.getElementById('btn-sound').onclick = (e) => {
+            SoundFX.init();
+            SoundFX.enabled = !SoundFX.enabled;
+            e.currentTarget.textContent = SoundFX.enabled ? '🔊' : '🔇';
+        };
+
+        document.getElementById('btn-unequip').onclick = () => {
+            game.selectedItem = null;
+            renderInventory();
+        };
+
+        document.getElementById('btn-close-inspect').onclick = closeAllModals;
+        document.getElementById('btn-ok-inspect').onclick = closeAllModals;
+        document.getElementById('btn-close-keypad').onclick = closeAllModals;
+        document.getElementById('btn-close-chapter').onclick = closeAllModals;
+
+        document.getElementById('btn-twist-restart').onclick = () => {
+            SoundFX.init();
+            initChapter(1);
+        };
+
+        document.getElementById('btn-twist-chapters').onclick = () => {
+            SoundFX.init();
+            const twistOverlay = document.getElementById('twist-ending-overlay');
+            twistOverlay.classList.add('hidden');
+            twistOverlay.classList.remove('flex');
+            openChapterSelect();
+        };
+
+        // 키패드 입력 처리
+        document.querySelectorAll('.keypad-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                SoundFX.init();
+                const k = btn.dataset.key;
+                if (k === 'CLR') {
+                    SoundFX.beep(360, '32n');
+                    keypadBuffer = '';
+                    document.getElementById('keypad-display').textContent = '----';
+                } else if (k === 'ENT') {
+                    if (keypadBuffer.length === 4) {
+                        verifyKeypad(keypadBuffer);
+                    } else {
+                        SoundFX.error();
+                    }
+                } else if (keypadBuffer.length < 4) {
+                    SoundFX.beep(580 + Number(k) * 35, '32n');
+                    keypadBuffer += k;
+                    document.getElementById('keypad-display').textContent = keypadBuffer.padEnd(4, '-');
+                }
+            });
+        });
+
+        // 키보드 제어
+        window.addEventListener('keydown', (e) => {
+            const anyModalOpen = !document.getElementById('inspect-modal').classList.contains('hidden') ||
+                                 !document.getElementById('keypad-modal').classList.contains('hidden') ||
+                                 !document.getElementById('chapter-modal').classList.contains('hidden') ||
+                                 !document.getElementById('start-modal').classList.contains('hidden');
+            if (e.key === 'Escape') { closeAllModals(); return; }
+            if (anyModalOpen || game.ended) return;
+            if (e.key === 'ArrowLeft') { SoundFX.init(); SoundFX.turn(); Engine3D.rotateStep(-1); }
+            if (e.key === 'ArrowRight') { SoundFX.init(); SoundFX.turn(); Engine3D.rotateStep(1); }
+        });
+
+        // 페이지 로드 완료 시 3D 엔진 초기화 및 애니메이션 루프 시작
+        window.onload = function () {
+            Engine3D.init();
+            Engine3D.rebuildCurrentChapter();
+            renderInventory();
+            updateHUD();
+            Engine3D.onResize();
+            Engine3D.animate();
+        };
+    </script>
+</body>
+</html>
